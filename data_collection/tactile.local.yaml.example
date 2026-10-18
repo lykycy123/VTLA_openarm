@@ -1,0 +1,3 @@
+sensors:
+  right_finger:
+    serial: REPLACE_WITH_DEVICE_SERIAL

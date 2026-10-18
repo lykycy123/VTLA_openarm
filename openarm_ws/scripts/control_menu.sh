@@ -110,11 +110,12 @@ wait_for_can_interface() {
 }
 
 activate_openarm_environment() {
-  if [[ "${CONDA_DEFAULT_ENV:-}" == "openarm" ]]; then
+  local target_environment="${1:-openarm}"
+  if [[ "${CONDA_DEFAULT_ENV:-}" == "${target_environment}" ]]; then
     return 0
   fi
 
-  if [[ -f "${project_dir}/openarm_env/bin/activate" ]]; then
+  if [[ "${target_environment}" == "openarm" && -f "${project_dir}/openarm_env/bin/activate" ]]; then
     # shellcheck disable=SC1091
     source "${project_dir}/openarm_env/bin/activate"
     return 0
@@ -128,18 +129,18 @@ activate_openarm_environment() {
     if [[ -f "${conda_sh}" ]]; then
       # shellcheck disable=SC1090
       source "${conda_sh}"
-      conda activate openarm
+      conda activate "${target_environment}"
       return $?
     fi
   done
 
   if command -v conda >/dev/null 2>&1; then
     eval "$(conda shell.bash hook)"
-    conda activate openarm
+    conda activate "${target_environment}"
     return $?
   fi
 
-  echo "[错误] 未找到 openarm Conda 环境或 ${project_dir}/openarm_env。" >&2
+  echo "[错误] 未找到 ${target_environment} Conda 环境。" >&2
   return 1
 }
 
@@ -369,11 +370,12 @@ run_component() {
 
     data_collection)
       load_ros_environment || keep_terminal_open 1
-      activate_openarm_environment || keep_terminal_open 1
+      activate_openarm_environment vtla_medibot || keep_terminal_open 1
       # 快速启动 13 时相机/VR 同窗并行启动，稍等话题就绪
       sleep 5
-      echo "[INFO] 启动数据采集（相机 + 关节/末端 + odom/cmd_vel）..."
+      echo "[INFO] 启动数据采集（相机 + 关节/末端 + odom/cmd_vel + 右指触觉图像/六维力）..."
       echo "[INFO] 请确认已启动相机(9)、机械臂(3或5)、底盘(6/7/8，可选)。"
+      echo "[INFO] 命令通道来自 VR 遥操作(5)：未启动时不会记录任何帧，episode 也无法保存。"
       echo "[INFO] SPACE=开始/停止录制并保存，ESC=退出。"
       python3 "${project_dir}/data_collection/data_collection.py" \
         --config "${project_dir}/data_collection/config.yaml" \
@@ -399,11 +401,23 @@ run_component() {
       # 快速启动 14 时 FP/底盘同窗并行启动，稍等控制器就绪
       sleep 5
       echo "[INFO] 启动数据回放（HDF5 → 臂/夹爪/可选底盘）..."
-      echo "[INFO] SPACE=播放/暂停，ESC=退出（默认回 home）。"
+      echo "[INFO] 先移到 hands_up，再 SPACE=播放/暂停；播完或 ESC 退出时回到 hands_up。"
       echo "[INFO] 数据目录：${project_dir}/datasets"
       python3 "${project_dir}/data_collection/replay.py" \
         --config "${project_dir}/data_collection/config.yaml" \
         --datasets-dir "${project_dir}/datasets" || status=$?
+      ;;
+
+    gripper_cmd)
+      load_ros_environment || keep_terminal_open 1
+      activate_openarm_environment || keep_terminal_open 1
+      existing_gripper="$(pgrep -f 'openarm_vr_ik_teleop\.gripper_cmd_node' | head -1 || true)"
+      if [[ -n "${existing_gripper}" ]]; then
+        echo "[错误] 已有 gripper_cmd_node 在运行（pid ${existing_gripper}）；请先输入 0 关闭，或 kill ${existing_gripper}。" >&2
+        keep_terminal_open 1
+      fi
+      echo "[INFO] 启动独立夹爪命令节点（/gripper/*/command -> action -> /gripper/*/issued）..."
+      python3 -c "from openarm_vr_ik_teleop.gripper_cmd_node import main; main()" || status=$?
       ;;
 
     *)
@@ -663,6 +677,11 @@ prepare_for_replay_stack() {
     stop_component "${state_dir}/arm_bringup.pid"
     sleep 1
   fi
+  if component_is_running gripper_cmd; then
+    echo "[INFO] 检测到残留的 gripper_cmd 节点；先关闭，避免重复发送夹爪命令..."
+    stop_component "${state_dir}/gripper_cmd.pid"
+    sleep 1
+  fi
   return 0
 }
 
@@ -744,6 +763,7 @@ start_data_replay_stack_window() {
     can_bringup
     chassis_driver
     arm_bringup_fp
+    gripper_cmd
     camera_l
     camera_h
     camera_r
@@ -754,6 +774,7 @@ start_data_replay_stack_window() {
     "Bringup All CAN"
     "Ranger Mini Driver"
     "OpenArm FP Driver (Replay)"
+    "Gripper Cmd"
     "camera_l - D405"
     "camera_h - D435I"
     "camera_r - D405"

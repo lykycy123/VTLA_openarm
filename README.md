@@ -15,6 +15,8 @@
 - 胸前 RealSense D435I + 双腕 RealSense D405
 - PICO + XRoboToolkit VR 遥操作（臂 + 底盘）
 - 根目录 `data_collection/`：HDF5 示教采集与回放
+- 原数采流程并入右手右指千觉触觉图像＋六维力，沿用主帧时间戳；触觉缺失整段拒存（[配置与字段](data_collection/README.md#并入原流程的右手右指触觉)）
+- `tools/xense_monitor.py`：千觉触觉传感器实时图像、固定色标深度和六维合力监测，按 q 退出（[使用与环境检查](tools/README.md)）
 
 > **安全**：首次启动真机前请释放急停、架空底盘、清空机械臂工作空间，并准备随时断电。在 CAN 接口、机械零位和电机 ID 未确认前，不要启动真实硬件。
 
@@ -1003,8 +1005,15 @@ python data_collection/data_collection.py
 | `data/demo_0/observations/qvel` | 同上速度 |
 | `data/demo_0/observations/eef` | 左右末端各 xyz+quat（14） |
 | `data/demo_0/observations/odom` | 底盘里程计 13 维 |
-| `data/demo_0/observations/cmd_vel` / `actions_base` | 底盘速度命令 6 维 |
+| `data/demo_0/observations/cmd_vel` | 底盘速度命令 6 维（底盘的实际下发命令就是这条流） |
 | `data/demo_0/observations/images/{head,left_wrist,right_wrist}` | JPEG |
+| `data/demo_0/actions` | **实际下发命令**（臂 rad + 夹爪 m），含回 hands_up / 回 home 段 |
+| `data/demo_0/actions_eef` | 命令侧末端位姿（`FK(actions)`），与 `observations/eef` 相减即跟踪 gap |
+| `data/demo_0/actions_eef_intent` | IK **目标**末端位姿（世界系、xyzw）；仅握把跟踪时有效，无效帧为 NaN |
+| `data/demo_0/actions_eef_intent_valid` | 每侧是否有真实笛卡尔目标（`[左,右]`） |
+| `meta/{cmd_age, intent_age, action_sources, wall_clock_start, schema_version}` | 命令/意图新鲜度、来源、墙钟起点、schema 版本 |
+
+> **注意**：`actions` 是"实际下发值"，不是观测副本。旧数据（`schema_version=1.0`）的 `actions` 实为实测 `qpos`，两者语义不同、不可混用；采集前请看 [`data_collection/README.md`](data_collection/README.md) 的采集 SOP 与落盘自检。
 
 ### 12.2 回放
 
@@ -1031,7 +1040,10 @@ python data_collection/replay.py
 ```
 
 - 输入列表下标或 `episode_N` 编号；Enter = 最新  
-- **SPACE**：播放 / 暂停；**ESC**：退出（默认回 home）  
+- **schema 1.1**（当前数据）：`actions` 是实际下发命令，回放直接照发、不做平移，落点与示教一致  
+- **schema 1.0**（旧数据）：`actions` 实为实测 `qpos`，回放做 hands_up 锚定近似——摆幅压缩约 0.83、末端偏差约 10 cm，仅可用于临时复现  
+- 播放前停在该 episode 的第一帧命令处；播完或退出再回到 **hands_up**
+- **SPACE**：播放 / 暂停；播完或 **ESC** 退出时回到 **hands_up**，不回全零 home  
 - 底盘 `/cmd_vel` 限幅与 VR 一致：线速度 0.1 m/s，角速度 0.2 rad/s  
 - 跳过选择：`--latest` 或 `--replay-hdf5-path datasets/episode_0.hdf5`
 

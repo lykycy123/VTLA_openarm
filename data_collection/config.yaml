@@ -7,8 +7,16 @@ topics:
   cmd_vel: /cmd_vel
   left_arm_cmd: /left_forward_position_controller/commands
   right_arm_cmd: /right_forward_position_controller/commands
-  left_gripper_action: left_gripper_controller/gripper_cmd
-  right_gripper_action: right_gripper_controller/gripper_cmd
+  # 夹爪“实际下发值”：由独立 gripper_cmd_node 发布（GripperCommand.position, m）
+  left_gripper_issued: /gripper/left/issued
+  right_gripper_issued: /gripper/right/issued
+  # IK 目标（人意图）：仅握把跟踪期间由 ik_teleop 发布
+  left_tcp_target: /vr/left_tcp_target
+  right_tcp_target: /vr/right_tcp_target
+  left_gripper_cmd: /gripper/left/command
+  right_gripper_cmd: /gripper/right/command
+  # 手柄输入：右手 B=开始/保存，右摇杆按下=丢弃
+  controller_input: /vr/controller_input
   left_ee_frame: openarm_left_hand_tcp
   right_ee_frame: openarm_right_hand_tcp
   world_frame: world
@@ -22,7 +30,15 @@ collection:
   control_hz: 30.0
   queue_size: 10
   sync_slop: 0.05
-  jpeg_quality: 80
+  # 少于该帧数的 episode 不落盘（避免 1 帧的无用样本）
+  min_episode_frames: 10
+
+tactile:
+  enabled: true
+  devices_file: data_collection/tactile.local.yaml
+  fps: 30.0
+  max_age_s: 0.1
+  startup_timeout_s: 15.0
 
 replay:
   # dataset: datasets/episode_0.hdf5   # 留空则自动选 datasets 下最新 episode_*.hdf5
@@ -32,11 +48,14 @@ replay:
   speed: 1.0
   stop_every_actions: 0
   stop_time: 0.5
+  # 开播前移到 hands_up 的最短时间；关节差大时按约 0.6 rad/s 加长。播放从 hands_up 起，只叠加相对第一帧的变化
   transition_duration: 1.0
   loop: false
   home_wait: 2.5
+  # 播完或退出时回到 hands_up，不回全零 home
   home_after_finish: true
   home_on_shutdown: true
+  # false：先移到 hands_up 再播；true：跳过这段对齐
   skip_home: false
   replay_base: true
   # 与 VR 底盘限速一致
