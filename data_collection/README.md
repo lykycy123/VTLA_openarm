@@ -15,6 +15,30 @@ python -m pip check
 
 ## 启动前
 
+### 数采触觉实时窗口
+
+沿用菜单 **13** 或原采集命令启动，启用触觉时默认自动打开实时窗口，无需另开 `tools/xense_monitor.py`（不要让两个进程争用传感器）。窗口复用采集线程缓存，不另读设备；约 10 Hz 刷新显示，不改变原主帧匹配和触觉采样频率。
+
+- 左右并排显示右手左指/右指图像、SDK 原顺序/单位的六维力、最新接收年龄、主帧数和最近主帧匹配的触觉样本；每指独立显示本段缺失帧数及是否曾缺失，不将一指故障算到另一指。
+- 绿色 `TACTILE OK` 表示当前缓存新鲜；超过 `tactile.max_age_s`（默认 100 ms）、无样本或读设备出错显示红色 `MISSING / STALE`。缺失时保留最后图像，仅供辨认，不表示数据仍然有效。
+- 录制期间曾缺失会显示 `Episode missing: YES - B saves / stick discards`，终端同时打印错误；恢复后保留本段曾缺失提示，但不作废、不停止主帧记录。新段清除提示。
+- 窗口获得焦点时，**SPACE** 开始/停止并保存，**ESC** 或窗口关闭按钮请求退出整个采集器并按原流程尝试保存，随后统一释放设备和窗口。终端 SPACE/ESC、手柄 B 保存、右摇杆按下丢弃保持不变；触觉缺失不决定是否保存。
+
+没有桌面或不需要窗口时，将 `data_collection/config.yaml` 的 `tactile.preview` 设为 `false`；仅关闭显示，不关闭触觉采集与缺失告警：
+
+```yaml
+tactile:
+  enabled: true
+  preview: false
+  devices_file: data_collection/tactile.local.yaml
+  fps: 30.0
+  max_age_s: 0.1
+```
+
+有桌面时用默认 `preview: true`。该窗口遵循主数采的 ESC 退出约定，不使用独立监测脚本的 q。
+
+夹爪闭合目标现由独立命令节点渐进下发：默认左右夹爪从全开到闭合约 2 秒，张开不减速；数采仍记录 `/gripper/*/issued` 的逐步下发位置。已有进程需正常退出后重新启动遥操作才能生效，不改变本采集器的时间轴、按键或数据字段。
+
 推荐控制菜单快速启动 **13**（采集）/ **14**（回放）。手动时建议：`2 → 5 → 8 → 9`（CAN、VR 臂、底盘 VR、相机），或至少保证以下话题有数据：
 
 - `/camera/camera_{l,h,r}/color/image_rect_raw/compressed`
@@ -43,19 +67,22 @@ python data_collection/data_collection.py
 - **SPACE**：键盘兜底，开始 / 停止并保存
 - **ESC**：退出
 
-### 并入原流程的右手右指触觉
+### 并入原流程的右手双指触觉
 
-录制操作、三相机配对、关节/底盘/动作含义不变；只在每个原主帧追加触觉校正图像（无损 PNG，BGR）与六维力 `ForceResultant`（SDK 原始值/顺序，不重排或换算）。当前逻辑名 `right_finger` 表示**右手的右指**，不采深度、局部力场或伪彩图。不要同时运行独立 `tools/xense_monitor.py`，以免争用同一设备。
+录制操作、三相机配对、关节/底盘/动作含义不变；只在每个原主帧为每指追加触觉校正图像（无损 PNG，BGR）与六维力 `ForceResultant`（SDK 原始值/顺序，不重排或换算）。逻辑名 `right_finger` 保留表示**右手右指**，新增 `right_left_finger` 表示**右手左指**，数采不保存深度、局部力场或伪彩图。不要同时运行独立 `tools/xense_monitor.py`，以免争用同一设备。
+
+本地 `tactile.local.yaml` 已配置两指，新机器从 `.example` 复制并填写各自真实 serial。不要互换指名/序列号；识别基于序列号，不依赖插拔后变化的 `/dev/videoN`。两组数据路径分别是 `observations/tactile/right_left_finger` 与 `observations/tactile/right_finger`，对应的 `meta/tactile/` 也按同名分组。
 
 - 后台持续读取触觉，PNG 编码不在主回调执行；每个传感器缓存约一秒的有限样本。仍由三相机配对触发主帧，使用原有回调入口的 `perf_counter()`。
 - 主帧取该时刻之前最新的、已完成编码的触觉样本。不等下一帧、不取未来数据；同一触觉样本可能被相邻主帧复用，`sample_id/is_new` 如实标记，不伪造新采样。
 - `max_age_s` 默认 0.1 秒，年龄是主帧时间减 SDK 返回时的本机 `perf_counter()`，包含编码/缓存等待；不是硬件曝光差。另存 SDK 两类时间戳供审计，不直接与主单调时钟相减。
-- 触觉未就绪时拒绝开始录制并打印错误。录制期间任意已配置触觉缺失、超过 100ms、时间戳停滞或读取异常，当前 episode 永久作废，B/SPACE 停止时**整段不保存**，不会跳过缺失再保存其余帧。停止保存前再查一次，避免遗漏最后一次故障。日志异常/SDK 读错需修复原因并重启采集器；仅时间年龄过期后若重新就绪，也必须开启新 episode。
+- 触觉未就绪、超过 100ms、时间戳停滞或读取异常，仅显示/打印告警，不阻止开始录制、不跳过主帧、不自动拒存。B/SPACE 保存，右摇杆按下丢弃；原主流程的动作/时序等质量校验仍生效。SDK 采集线程若因异常停止，需修复原因并重启采集器，主流程仍可记录缺失标记。
+- schema 1.4 新增逐主帧 `valid`：缺失帧为 false，PNG 长度为 0、六维力及时间字段为 NaN、sample_id=-1、is_new=false；全程触觉缺失也可保存，图像 decoded_shape=(0,0,0)。读取/训练时必须先检查 valid，不能对缺失行解码或将其视为真实零力。已有 schema 1.3 没有此字段且只允许完整触觉。
 - 右摇杆丢弃、B/SPACE 开始/停止和 ESC 退出沿用原流程；ESC 正常释放触觉设备。此处不是独立监测脚本，不增加 q 快捷键。
-- 诊断位于输出目录 `tactile_logs/*.jsonl`：SDK 调用输出、读/编码耗时、时间戳、像素摘要、逐主帧匹配及 episode 作废原因。图像和数值仍在主 episode HDF5，不另建触觉 episode。
-- 如确需恢复纯原始数采，配置 `tactile.enabled: false`；旧配置未包含 tactile 时也不启用，无需导入 SDK。启用后不允许静默降级。
+- 诊断位于输出目录 `tactile_logs/*.jsonl`：SDK 调用输出、读/编码耗时、时间戳、像素摘要、逐主帧匹配及缺失告警。图像和数值仍在主 episode HDF5，不另建触觉 episode。
+- 如确需恢复纯原始数采，配置 `tactile.enabled: false`；旧配置未包含 tactile 时也不启用，无需导入 SDK。启用后缺失显式记录，不静默伪造数据。
 
-当前只启用一个传感器。未来装上第二根指头后，在本地配置 `sensors` 增加另一个明确逻辑名及唯一实际序列号即可；所有配置设备都将逐个检查，缺任意一个都拒绝保存。尚未连接的指头不要提前加入配置。新设备的 SDK 支持与性能仍需真机验收，当前未宣称已通过双指验证。
+当前已启用右手两个传感器；每个设备独立采集、缓存、匹配与标记缺失，一个故障不丢弃其他设备的有效帧，也不跳过主帧。双指只是同一 schema 1.4 下新增设备组，不重命名旧组或创建独立 episode。窗口约10Hz，采集目标仍为每指30Hz；不是两指硬件曝光级同步。
 
 图像按当前样本约 220KB/帧，30Hz 约 0.4GB/分钟/指，仅为估算；编码后的整段仍随原 EpisodeBuffer 存内存，保存时打包还有临时内存开销，长 episode 请留足空间。没有为这次接入重组原数采的存储架构。
 
@@ -85,7 +112,7 @@ python data_collection/replay.py
 ```
 
 - 启动后终端会列出 `datasets/episode_*.hdf5`，输入列表序号或 episode 编号选择；直接 Enter 用最新
-- **schema ≥1.1（当前 1.3）**：`actions` 是实际下发命令，回放直接照发、不做任何平移；新增触觉 observation 不改变回放动作
+- **schema ≥1.1（当前 1.4）**：`actions` 是实际下发命令，回放直接照发、不做任何平移；新增触觉 observation 不改变回放动作
 - **schema 1.0（旧数据）**：`actions` 实为实测 `qpos`，回放只能做 hands_up 锚定近似——实测摆幅被压缩约 0.83、末端落点偏差约 10 cm。只用于临时复现，不要用于验收
 - 播放前停在该 episode 的第一帧命令处。按下空格时手臂仍在该姿态；播完或退出再回到 hands_up
 - **SPACE**：开始 / 暂停回放  
@@ -94,6 +121,8 @@ python data_collection/replay.py
 - 跳过选择：`--latest` 或 `--replay-hdf5-path datasets/episode_0.hdf5`
 
 ## HDF5 字段
+
+下表以原右指 `right_finger` 为例；新增左指在相同层级的 `right_left_finger` 有完全相同字段。必须逐指检查 valid，不能用“有任意一指有效”代替全部设备的有效性判定。
 
 | 路径 | 说明 |
 |------|------|
@@ -106,7 +135,8 @@ python data_collection/replay.py
 | `data/demo_0/observations/images/{head,left_wrist,right_wrist}` | JPEG 图像 |
 | `data/demo_0/observations/tactile/right_finger/image` | (N,Lmax) PNG 字节，按帧 padding；属性 encoding=png、color_order=BGR、decoded_shape |
 | `data/demo_0/observations/tactile/right_finger/image_lengths` | (N,) 每帧 PNG 有效字节长度 |
-| `data/demo_0/observations/tactile/right_finger/force_resultant` | (N,6) SDK 原始六维力，保留返回 dtype 与分量顺序 |
+| `data/demo_0/observations/tactile/right_finger/valid` | (N,) 触觉有效位，false 表示缺失且不影响主流程保存 |
+| `data/demo_0/observations/tactile/right_finger/force_resultant` | (N,6) SDK 原始六维力与分量顺序，缺失行 NaN |
 | `meta/tactile/right_finger/{received,available}` | (N,) SDK 返回/编码完成的本机 perf_counter 时刻 |
 | `meta/tactile/right_finger/{sdk_timestamp,capture_timestamp}` | (N,) SDK 原始 TimeStamp/CaptureTimeStamp，不与主时钟直接相减 |
 | `meta/tactile/right_finger/{age,sample_id,is_new}` | (N,) 触觉年龄、采集样本编号、相对前主帧是否新样本；首帧 is_new=True |
@@ -121,7 +151,7 @@ python data_collection/replay.py
 | `meta/action_sources` | 各命令通道的话题与单位 |
 | `meta/wall_clock_start` | 该 episode 的墙钟起点 |
 | `meta/joint_names` | 16 关节列序 |
-| `meta/pipeline_version` | 采集链路版本（当前 `1.4`；HDF5 schema 为 `1.3`） |
+| `meta/pipeline_version` | 采集链路版本（当前 `1.5`；HDF5 schema 为 `1.4`） |
 | `meta/code_version` | 采集时的 git short hash（工作区有改动带 `-dirty`） |
 
 语义要点：`actions` 是"我们要求硬件做什么"，`observations/*` 是"硬件实际做到了什么"，两者之差就是控制器的跟踪误差（实测 park 姿态附近 joint4 约 0.31 rad、末端约 20 cm）。`actions_eef` 与 `observations/eef` 相减即可读出它。
@@ -158,14 +188,20 @@ import h5py
 
 with h5py.File("datasets/episode_0.hdf5", "r") as episode:
     demo = episode["data/demo_0"]
-    finger = demo["observations/tactile/right_finger"]
     frame_index = 0
-    length = int(finger["image_lengths"][frame_index])
-    image = cv2.imdecode(finger["image"][frame_index, :length], cv2.IMREAD_COLOR)
-    force = finger["force_resultant"][frame_index]
-    main_timestamp = demo["timestamp"][frame_index]
+    for name in ("right_left_finger", "right_finger"):
+        finger = demo[f"observations/tactile/{name}"]
+        if not bool(finger["valid"][frame_index]):
+            print(f"{name}: 该主帧触觉缺失")
+            continue
+        length = int(finger["image_lengths"][frame_index])
+        image = cv2.imdecode(finger["image"][frame_index, :length], cv2.IMREAD_COLOR)
+        force = finger["force_resultant"][frame_index]
+        main_timestamp = demo["timestamp"][frame_index]
 ```
 
 ### 本次验收边界（2026-10-18）
 
-真实 OG000977 + 独立 ROS 域内模拟主流程输入，运行实际采集器 CLI：SPACE/B 录制、90 主帧保存、ESC 退出码 0；另起进程逐帧重开最终 HDF5，PNG 解码像素摘要、SDK 六维力、最新因果匹配、所有时间字段、字段长度全部通过。旧回放加载器可读取新 schema，禁用触觉的旧数采路径也通过。启动缺设备、录制中真实采集流停止、停止保存前突发陈旧三项均打印错误且没有最终/临时 HDF5。测试未向机器人控制域发送命令，**不代表已经完成三台真实相机＋真机运动的联合示教试录**。架构与验收记录见 `docs/xense_collection_plan.md`。
+右手双指真实 SDK＋隔离 ROS 域模拟主流程输入，实际 CLI 窗口 SPACE 开始、ESC 保存退出：96 主帧，两指 valid 全部为 true。独立进程逐指逐帧核对设备身份、PNG 原像素摘要、六维力与最新因果匹配；旧回放加载器读取通过。单独停止左指读取，另一段101主帧中左指35帧有效/66帧缺失、右指101帧全部有效；实际 Joy B 保存成功，下一段右摇杆按下丢弃，没有多余最终/临时文件。实际截图左红右绿，未将故障聚合误算到健康指。
+
+独立监测脚本双指各60帧实读及逐指快照验证通过，固定深度色标可从原数据逐像素重建；实际窗口 q 退出码0、窗口消失，两个传感器均重新打开读取成功。测试未向机器人控制域发送命令，**不代表三台真实相机＋真机运动联合示教验收**。架构与验收记录见 `docs/xense_collection_plan.md` 与 `docs/xense_session.md`。此前“缺失整段拒存”的验收是已被用户废止的旧策略，不再适用。

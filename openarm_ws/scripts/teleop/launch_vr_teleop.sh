@@ -203,6 +203,7 @@ else
   (
     source /opt/ros/humble/setup.bash 2>/dev/null || true
     source "$_INSTALL/setup.bash"
+    export PYTHONPATH="$_WS/src/teleop/openarm_vr_ik_teleop:${PYTHONPATH:-}"
     exec "$_PYTHON" -c "from openarm_vr_ik_teleop.gripper_cmd_node import main; main()"
   ) &
   _GRIPPER_PID=$!

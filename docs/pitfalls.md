@@ -2,6 +2,30 @@
 
 新坑加最上面。格式：症状 → 根因 → 修法/教训 → ref。
 
+## 2026-10-18 单指全局缺失标记不能直接复用为双指面板状态
+
+**症状**：双指扩展审查发现，旧窗口把 episode 的全局 missing_reason 用于所有面板颜色，任一指曾缺失就会把健康指也标红；无法据此判断哪根指有问题。
+
+**根因**：单设备时代的 episode 级告警被误当作每设备健康状态。全局健康或“任意一指可用”同样不能代替每设备有效性判定。
+
+**修法/教训**：按配置逻辑名分别缓存曾缺失原因和缺失帧数，窗口与HDF5有效位逐指展示/验证。真实双指注入左指断流：左指35/101有效、右指101/101有效；实际截图左红右绿，B仍保存、摇杆仍丢弃。没有把显示故障改回自动拒存策略。
+
+**ref**：data_collection/tactile_preview.py；data_collection/data_collection.py；/tmp/xense_dual_fault_44dgxb1r/missing.png；/tmp/verify_xense_dual_saved.py。
+
+---
+
+---
+
+## 2026-10-18 复制工作空间的 egg-link 指向旧仓库，源码改动未被启动加载
+
+**症状**：当前仓库已增加夹爪闭合限速，但隔离 ROS Action 服务仍收到一步到 0 的旧命令。
+
+**根因**：source 当前 install 后，实际 Python 模块 __file__ 指向另一个 Medibot_openarm 仓库；当前 install 中 egg-link 残留旧仓库 build 绝对路径。源码静态检查通过不证明运行进程加载了该源码。
+
+**修法/教训**：仅在夹爪启动子进程将当前仓库该包路径置于 PYTHONPATH 首位，保持其他控制组件不变。按同样加载方式重跑真实隔离 Action 服务器，左右各 20 步、约 2.05 秒到闭合，张开直接下发、issued 与服务器收到的位置一致。以后先检查实际导入路径，尤其工作空间被复制/更名时。
+
+**ref**：openarm_ws/scripts/teleop/launch_vr_teleop.sh；/tmp/check_gripper_closing.py；/tmp/gripper_closing_blackbox.json。
+
 ---
 
 ## 2026-10-18 数采 ESC 在 ROS 回调内 shutdown 导致执行器等待自身

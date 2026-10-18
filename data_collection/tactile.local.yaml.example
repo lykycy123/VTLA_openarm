@@ -1,3 +1,5 @@
 sensors:
+  right_left_finger:
+    serial: REPLACE_WITH_RIGHT_HAND_LEFT_FINGER_SERIAL
   right_finger:
-    serial: REPLACE_WITH_DEVICE_SERIAL
+    serial: REPLACE_WITH_RIGHT_HAND_RIGHT_FINGER_SERIAL

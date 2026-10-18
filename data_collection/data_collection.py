@@ -46,6 +46,7 @@ from sensor_msgs.msg import CompressedImage, JointState, Joy
 from std_msgs.msg import Float32, Float64MultiArray
 from tf2_ros import Buffer, TransformException, TransformListener
 from tactile import TactilePool, TactileUnavailable, load_settings
+from tactile_preview import TactilePreview
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_DIR = SCRIPT_DIR.parent
@@ -61,7 +62,7 @@ RIGHT_GRIPPER_INDEX = 15
 LOADED_JOINTS = ("openarm_left_joint1", "openarm_left_joint4", "openarm_left_joint7",
                  "openarm_right_joint1", "openarm_right_joint4", "openarm_right_joint7")
 MIN_CMD_GAP_RAD = 0.02
-SCHEMA_VERSION = "1.3"
+SCHEMA_VERSION = "1.4"
 # intent 通道有效期：ik_teleop 只在有笛卡尔目标时按 50 Hz 发布
 INTENT_MAX_AGE_S = 0.05
 # 命令通道新鲜度门：超过该值的帧直接跳过，避免把陈旧命令当标签
@@ -72,7 +73,7 @@ GRIPPER_CMD_P95_LIMIT_S = 0.15
 # 录制断档门：单帧间隔超过 0.5s 直接拒绝；0.25s 以上只告警
 MAX_FRAME_GAP_S = 0.5
 FRAME_GAP_WARN_S = 0.25
-PIPELINE_VERSION = "1.4"
+PIPELINE_VERSION = "1.5"
 # 手柄事件：Joy.buttons = [A,B,X,Y,左菜单,右菜单,左摇杆按下,右摇杆按下]
 JOY_BTN_B = 1
 JOY_BTN_RIGHT_STICK = 7
@@ -401,7 +402,9 @@ class EpisodeBuffer:
         self.reset()
 
     def reset(self):
-        self.failure_reason = None
+        self.missing_reason = None
+        self.missing_reasons = {}
+        self.missing_counts = {name: 0 for name in self.tactile_settings.get("sensors", {})}
         self.tactile = {name: [] for name in self.tactile_settings.get("sensors", {})}
         self.timestamp: List[float] = []
         self.qpos: List[np.ndarray] = []
@@ -447,15 +450,13 @@ class EpisodeBuffer:
         tactile=None,
     ):
         tactile = tactile or {}
-        if self.failure_reason:
-            raise TactileUnavailable(self.failure_reason)
         if set(tactile) != set(self.tactile):
-            self.invalidate("触觉设备字段缺失或与配置不一致")
-            raise TactileUnavailable(self.failure_reason)
+            raise ValueError("触觉设备字段与配置不一致")
         for name, sample in tactile.items():
-            if sample.available > timestamp or not 0 <= timestamp - sample.received <= self.tactile_settings["max_age_s"]:
-                self.invalidate(f"{name}: 触觉帧不满足主时间戳因果/新鲜度约束")
-                raise TactileUnavailable(self.failure_reason)
+            if sample is None:
+                self.note_missing(f"{name}: 触觉缺失", name)
+            elif sample.available > timestamp or not 0 <= timestamp - sample.received <= self.tactile_settings["max_age_s"]:
+                raise ValueError(f"{name}: 触觉帧不满足主时间戳因果/新鲜度约束")
         if self.wall_clock_start is None:
             self.wall_clock_start = time.time()
         self.timestamp.append(float(timestamp))
@@ -474,20 +475,24 @@ class EpisodeBuffer:
         self.images_right.append(right_img)
         for name, sample in tactile.items():
             self.tactile[name].append(sample)
+            if sample is None:
+                self.missing_counts[name] += 1
 
-    def invalidate(self, reason):
-        if self.failure_reason is None:
-            self.failure_reason = str(reason)
+    def note_missing(self, reason, name=None):
+        if self.missing_reason is None:
+            self.missing_reason = str(reason)
+        if name is not None:
+            self.missing_reasons.setdefault(name, str(reason))
 
     def _check_tactile(self):
-        if self.failure_reason:
-            raise TactileUnavailable(f"整段 episode 已作废，拒绝保存：{self.failure_reason}")
         times = np.asarray(self.timestamp)
         for name, samples in self.tactile.items():
             if len(samples) != self.frame_count:
                 raise TactileUnavailable(f"{name}: 触觉帧数与主帧不一致")
-            shape = samples[0].image_shape
+            shape = next((sample.image_shape for sample in samples if sample is not None), None)
             for timestamp, sample in zip(times, samples):
+                if sample is None:
+                    continue
                 if not sample.image.startswith(b"\x89PNG\r\n\x1a\n") or sample.image_shape != shape:
                     raise TactileUnavailable(f"{name}: 触觉图像损坏或形状发生变化")
                 if sample.force_resultant.shape != (6,) or not np.isfinite(sample.force_resultant).all():
@@ -505,11 +510,14 @@ class EpisodeBuffer:
         tactile_meta = meta.create_group("tactile")
         for name, samples in self.tactile.items():
             group = tactile_group.create_group(name)
-            self._write_compressed_images(group, "image", [sample.image for sample in samples])
+            valid = np.asarray([sample is not None for sample in samples], dtype=bool)
+            group.create_dataset("valid", data=valid)
+            group.attrs["missing_policy"] = "valid=false; empty image; NaN force/times; sample_id=-1"
+            self._write_compressed_images(group, "image", [sample.image if sample is not None else b"" for sample in samples])
             group["image"].attrs["encoding"] = "png"
             group["image"].attrs["color_order"] = "BGR"
-            group["image"].attrs["decoded_shape"] = samples[0].image_shape
-            force = group.create_dataset("force_resultant", data=np.stack([sample.force_resultant for sample in samples]))
+            group["image"].attrs["decoded_shape"] = next((sample.image_shape for sample in samples if sample is not None), (0, 0, 0))
+            force = group.create_dataset("force_resultant", data=np.stack([sample.force_resultant if sample is not None else np.full(6, np.nan) for sample in samples]))
             force.attrs["units"] = "SDK-native; no conversion"
             force.attrs["component_order"] = "SDK ForceResultant order; no reordering"
             metadata = tactile_meta.create_group(name)
@@ -518,10 +526,10 @@ class EpisodeBuffer:
             metadata.attrs["match_policy"] = "latest available <= main perf_counter; age uses received perf_counter"
             metadata.attrs["max_age_s"] = self.tactile_settings["max_age_s"]
             for field in ("received", "available", "sdk_timestamp", "capture_timestamp", "sample_id"):
-                metadata.create_dataset(field, data=np.asarray([getattr(sample, field) for sample in samples]))
+                metadata.create_dataset(field, data=np.asarray([getattr(sample, field) if sample is not None else (-1 if field == "sample_id" else np.nan) for sample in samples]))
             metadata.create_dataset("age", data=np.asarray(self.timestamp) - metadata["received"][:])
             sample_ids = metadata["sample_id"][:]
-            metadata.create_dataset("is_new", data=np.concatenate(([True], np.diff(sample_ids) != 0)))
+            metadata.create_dataset("is_new", data=valid & np.concatenate(([True], np.diff(sample_ids) != 0)))
 
     def save(self, output_path: Path, config: Dict):
         if self.frame_count == 0:
@@ -690,7 +698,7 @@ class EpisodeBuffer:
             raise RuntimeError("No images to write")
         arrays = [np.frombuffer(item, dtype=np.uint8) for item in images]
         lengths = np.asarray([a.size for a in arrays], dtype=np.int32)
-        max_len = int(lengths.max())
+        max_len = max(1, int(lengths.max()))
         padded = np.zeros((len(arrays), max_len), dtype=np.uint8)
         for i, arr in enumerate(arrays):
             padded[i, : arr.size] = arr
@@ -824,6 +832,7 @@ class DataCollectionNode(Node):
         self._init_image_sync()
         self._tactile = TactilePool(args.tactile_settings, self.datasets_dir)
         self._tactile_last_error = None
+        self._tactile_episode_outcome = None
         if args.tactile_settings:
             self.create_timer(0.05, self._check_tactile_health)
         self.create_timer(2.0, self._report_status)
@@ -1062,17 +1071,14 @@ class DataCollectionNode(Node):
         now = float(time.perf_counter())
         with self._lock:
             recording = self._recording
-            invalid = self.episode.failure_reason is not None
             state = {k: (v.copy() if isinstance(v, np.ndarray) else v) for k, v in self._latest.items()}
 
-        if not recording or invalid:
+        if not recording:
             return
 
-        try:
-            tactile = self._tactile.select(now)
-        except TactileUnavailable as exc:
-            self._invalidate_tactile_episode(str(exc))
-            return
+        tactile, errors = self._tactile.select_optional(now)
+        if errors:
+            self._report_tactile_missing(errors)
 
         if not state["has_joint"] or not state["has_cmd"]:
             self._warn_throttled(
@@ -1141,36 +1147,32 @@ class DataCollectionNode(Node):
                 )
                 frames = self.episode.frame_count
             self._tactile.record("matched", main_timestamp=now,
-                                 samples={name: {"sample_id": sample.sample_id, "age": now-sample.received}
+                                 samples={name: ({"sample_id": sample.sample_id, "age": now-sample.received} if sample is not None else {"valid": False})
                                           for name, sample in tactile.items()})
             if frames % 30 == 0:
                 self.get_logger().info(f"episode_frames={frames}")
         except Exception as exc:
-            if isinstance(exc, TactileUnavailable):
-                self._invalidate_tactile_episode(str(exc))
             self.get_logger().error(f"Failed to record synced frame: {exc}")
 
-    def _invalidate_tactile_episode(self, reason):
+    def _report_tactile_missing(self, errors):
         with self._lock:
-            if not self._recording or self.episode.failure_reason:
-                return
-            self.episode.invalidate(reason)
-        self.get_logger().error(f"触觉缺失：{reason}；当前整段 episode 作废，不会保存。按 B/SPACE 停止。")
-        self._tactile.record("episode_invalid", reason=reason)
+            if self._recording:
+                for name, reason in errors.items():
+                    self.episode.note_missing(reason, name)
+        error_key = tuple((name, reason.split(", age=")[0]) for name, reason in sorted(errors.items()))
+        if error_key != self._tactile_last_error:
+            reason = str(errors)
+            self.get_logger().error(f"触觉缺失：{reason}；仅告警，B/SPACE 保存，右摇杆按下丢弃。")
+            self._tactile.record("tactile_missing", errors=errors)
+            self._tactile_last_error = error_key
 
     def _check_tactile_health(self):
         now = time.perf_counter()
-        try:
-            self._tactile.select(now)
+        _, errors = self._tactile.select_optional(now)
+        if not errors:
             self._tactile_last_error = None
-        except TactileUnavailable as exc:
-            self._invalidate_tactile_episode(str(exc))
-            failed = any(reader.error or now-reader.started > self.args.tactile_settings["startup_timeout_s"]
-                         for reader in self._tactile.readers.values())
-            error_key = str(exc).split(", age=")[0]
-            if failed and error_key != self._tactile_last_error:
-                self.get_logger().error(f"触觉不可用：{exc}；触觉就绪前无法开始录制。")
-                self._tactile_last_error = error_key
+        else:
+            self._report_tactile_missing(errors)
 
     @staticmethod
     def _decode_compressed_image(msg: CompressedImage) -> np.ndarray:
@@ -1186,12 +1188,8 @@ class DataCollectionNode(Node):
                 self.get_logger().warning("Still saving; please wait.")
                 return
             if not self._recording:
-                try:
-                    self._tactile.select(time.perf_counter())
-                except TactileUnavailable as exc:
-                    self.get_logger().error(f"拒绝开始录制，触觉未就绪：{exc}")
-                    return
                 self.episode.reset()
+                self._tactile_episode_outcome = None
                 self.config["tactile_metadata"] = self._tactile.metadata()
                 self._recording = True
                 self._recording_started_at = time.monotonic()
@@ -1204,24 +1202,14 @@ class DataCollectionNode(Node):
         with self._lock:
             if not self._recording:
                 return
-            if save:
-                try:
-                    self._tactile.select(time.perf_counter())
-                except TactileUnavailable as exc:
-                    self._invalidate_tactile_episode(str(exc))
             self._recording = False
             frames = self.episode.frame_count
-            failure = self.episode.failure_reason
 
         self.get_logger().info(f"Data collection stopped, frames={frames}.")
-        if failure:
-            self.get_logger().error(f"整段 episode 不保存：{failure}")
-            self._tactile.record("episode_rejected", reason=failure, frames=frames)
-            with self._lock:
-                self.episode.reset()
-            return
         if save and frames > 0:
             self._save_current_episode()
+        elif not save:
+            self._tactile_episode_outcome = 'Last episode: DISCARDED'
         elif frames == 0:
             self.get_logger().warning("Episode discarded because it has no frames.")
 
@@ -1232,8 +1220,10 @@ class DataCollectionNode(Node):
             output_path = self._next_episode_path()
             self.get_logger().info(f"Saving episode to {output_path}")
             self.episode.save(output_path, self.config)
+            self._tactile_episode_outcome = 'Last episode: SAVED'
             self.get_logger().info(f"Saved episode to {output_path}")
         except Exception as exc:
+            self._tactile_episode_outcome = 'Last episode: SAVE FAILED (see terminal)'
             self.get_logger().error(f"Failed to save episode: {exc}")
         finally:
             with self._lock:
@@ -1296,9 +1286,9 @@ class DataCollectionNode(Node):
         )
         if self.args.tactile_settings:
             with self._lock:
-                failure = self.episode.failure_reason
+                failure = self.episode.missing_reason
             self.get_logger().info("Tactile=%s devices=%s" % (
-                "INVALID: " + failure if failure else "required (PNG + ForceResultant)",
+                "MISSING (save allowed): " + failure if failure else "PNG + ForceResultant",
                 ",".join(self._tactile.readers),
             ))
 
@@ -1448,10 +1438,15 @@ def main(argv=None):
     args = parse_args(argv)
     rclpy.init(args=argv)
     node = None
+    preview = None
     try:
         node = DataCollectionNode(args)
+        if args.tactile_settings.get('preview', False):
+            preview = TactilePreview(node)
         while rclpy.ok() and not node._shutdown_requested:
-            rclpy.spin_once(node, timeout_sec=0.1)
+            rclpy.spin_once(node, timeout_sec=0.02 if preview else 0.1)
+            if preview is not None:
+                preview.update()
     except KeyboardInterrupt:
         pass
     finally:
@@ -1462,8 +1457,12 @@ def main(argv=None):
                 finally:
                     node.destroy_node()
         finally:
-            if rclpy.ok():
-                rclpy.shutdown()
+            try:
+                if preview is not None:
+                    preview.close()
+            finally:
+                if rclpy.ok():
+                    rclpy.shutdown()
 
 
 if __name__ == "__main__":

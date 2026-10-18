@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import threading
 import time
+import math
 
 import rclpy
 from control_msgs.action import GripperCommand
@@ -47,6 +48,7 @@ class GripperCmdNode(Node):
         # 两次 goal 的最小间隔：即使命令源在来回跳变，也不允许高频开合（10Hz 上限）
         self.declare_parameter("min_goal_interval_s", 0.1)
         self.declare_parameter("publish_rate", 50.0)
+        self.declare_parameter("closing_speed_m_s", 0.022)
 
         p = self.get_parameter
         self.open_m = float(p("gripper_open_m").value)
@@ -56,6 +58,9 @@ class GripperCmdNode(Node):
         self.throttle_s = float(p("update_throttle_s").value)
         self.min_step = float(p("min_step_m").value)
         self.min_goal_interval = max(0.0, float(p("min_goal_interval_s").value))
+        self.closing_speed = float(p("closing_speed_m_s").value)
+        if not math.isfinite(self.closing_speed) or self.closing_speed <= 0:
+            raise ValueError("closing_speed_m_s must be finite and positive")
 
         self.desired = {"left": self.open_m, "right": self.open_m}
         self.last_sent = {"left": None, "right": None}
@@ -149,7 +154,7 @@ class GripperCmdNode(Node):
             pass
 
     def _tick(self) -> None:
-        now = self.get_clock().now().nanoseconds / 1e9
+        now = time.monotonic()
         for side in ("left", "right"):
             with self._lock:
                 target = self.desired[side]
@@ -161,6 +166,11 @@ class GripperCmdNode(Node):
             if due and rate_ok:
                 client = self._gripper_clients[side]
                 if client.server_is_ready():
+                    previous = self.open_m if last is None else last
+                    if (target - previous) * (self.closed_m - self.open_m) > 0:
+                        elapsed = self._period if last is None else min(now - last_t, max(self.min_goal_interval, self._period))
+                        step = min(abs(target - previous), self.closing_speed * elapsed)
+                        target = previous + math.copysign(step, target - previous)
                     goal = GripperCommand.Goal()
                     goal.command.position = float(target)
                     goal.command.max_effort = 0.0

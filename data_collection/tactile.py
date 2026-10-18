@@ -31,6 +31,9 @@ def load_settings(section, repo_dir):
             raise ValueError(f'tactile.{name} must be finite and positive')
     if settings['fps'] > 120 or settings['max_age_s'] >= 1:
         raise ValueError('tactile requires fps <= 120 and max_age_s < 1 second')
+    settings['preview'] = section.get('preview', True)
+    if not isinstance(settings['preview'], bool):
+        raise ValueError('tactile.preview must be true or false')
     path = Path(section.get('devices_file', 'data_collection/tactile.local.yaml')).expanduser()
     if not path.is_absolute():
         path = repo_dir / path
@@ -103,6 +106,10 @@ class TactileReader:
 
     def start(self):
         self._thread.start()
+
+    def snapshot(self):
+        with self._lock:
+            return (self._samples[-1] if self._samples else None), self.error
 
     def select(self, timestamp):
         with self._lock:
@@ -218,6 +225,17 @@ class TactilePool:
 
     def select(self, timestamp):
         return {name: reader.select(timestamp) for name, reader in self.readers.items()}
+
+    def select_optional(self, timestamp):
+        samples = {}
+        errors = {}
+        for name, reader in self.readers.items():
+            try:
+                samples[name] = reader.select(timestamp)
+            except TactileUnavailable as exc:
+                samples[name] = None
+                errors[name] = str(exc)
+        return samples, errors
 
     def record(self, event, **fields):
         if self.journal is not None:

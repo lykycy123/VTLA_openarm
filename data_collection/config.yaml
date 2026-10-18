@@ -35,6 +35,7 @@ collection:
 
 tactile:
   enabled: true
+  preview: true
   devices_file: data_collection/tactile.local.yaml
   fps: 30.0
   max_age_s: 0.1
