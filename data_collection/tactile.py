@@ -57,7 +57,26 @@ def load_settings(section, repo_dir):
     if len(set(serials)) != len(serials):
         raise ValueError('Each tactile sensor must have a unique serial')
     settings['sensors'] = {name: {'serial': devices[name]['serial']} for name in sorted(devices)}
+    guard = section.get('force_guard', {})
+    if not isinstance(guard, dict) or not isinstance(guard.get('enabled', False), bool):
+        raise ValueError('tactile.force_guard must contain a boolean enabled')
+    settings['force_guard'] = dict(guard)
+    if guard.get('enabled', False):
+        if guard.get('force_unit') != 'N':
+            raise ValueError('Verify ForceResultant force units, then set tactile.force_guard.force_unit: N')
+        limit = float(guard.get('limit_n', 5.0))
+        if not math.isfinite(limit) or limit <= 0:
+            raise ValueError('tactile.force_guard.limit_n must be finite and positive')
+        if not set(settings['sensors']).issubset({'right_finger', 'right_left_finger'}):
+            raise ValueError('Right gripper force guard requires explicitly mapped right-hand fingers')
+        settings['force_guard']['limit_n'] = limit
     return settings
+
+
+def force_guard_payload(samples, errors, limit_n):
+    forces = [float(np.linalg.norm(sample.force_resultant[:3])) for sample in samples.values() if sample is not None]
+    ready = bool(samples) and not errors and len(forces) == len(samples) and all(math.isfinite(force) for force in forces)
+    return [1.0, float(ready), max(forces) if ready else 0.0, float(limit_n)]
 
 
 @dataclass(frozen=True)

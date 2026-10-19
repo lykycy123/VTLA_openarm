@@ -23,13 +23,18 @@ from __future__ import annotations
 import threading
 import time
 import math
+import json
+import os
+from pathlib import Path
+import tempfile
 
 import rclpy
 from control_msgs.action import GripperCommand
 from rclpy.action import ActionClient
 from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.node import Node
-from std_msgs.msg import Float32
+from sensor_msgs.msg import JointState
+from std_msgs.msg import Float32, Float64MultiArray
 
 
 class GripperCmdNode(Node):
@@ -49,6 +54,10 @@ class GripperCmdNode(Node):
         self.declare_parameter("min_goal_interval_s", 0.1)
         self.declare_parameter("publish_rate", 50.0)
         self.declare_parameter("closing_speed_m_s", 0.022)
+        self.declare_parameter("right_guard_topic", "/gripper/right/tactile_guard")
+        self.declare_parameter("joint_states_topic", "/joint_states")
+        self.declare_parameter("right_gripper_joint", "openarm_right_finger_joint1")
+        self.declare_parameter("guard_timeout_s", 0.25)
 
         p = self.get_parameter
         self.open_m = float(p("gripper_open_m").value)
@@ -67,6 +76,23 @@ class GripperCmdNode(Node):
         self.last_time = {"left": 0.0, "right": 0.0}
         self._lock = threading.Lock()
         self._last_warn = 0.0
+        self._guard_enabled = False
+        self._guard_ready = False
+        self._guard_received = 0.0
+        self._guard_latched = False
+        self._guard_hold = None
+        self._guard_timeout = float(p("guard_timeout_s").value)
+        if not math.isfinite(self._guard_timeout) or self._guard_timeout <= 0:
+            raise ValueError("guard_timeout_s must be finite and positive")
+        self._right_position = None
+        self._right_position_time = 0.0
+        self._right_goal_handle = None
+        self._right_goal_closing = False
+        self._guard_last_state = None
+        self._guard_log = None
+        self._guard_log_lock = threading.Lock()
+        self._stopping = threading.Event()
+        self._guard_log_path = Path(tempfile.gettempdir()) / f"openarm_force_guard_{os.getpid()}.jsonl"
 
         self.pub = {
             "left": self.create_publisher(Float32, p("left_issued_topic").value, 10),
@@ -80,6 +106,8 @@ class GripperCmdNode(Node):
             Float32, p("right_command_topic").value,
             lambda m: self._on_command("right", m), 10,
         )
+        self.create_subscription(Float64MultiArray, p("right_guard_topic").value, self._on_right_guard, 1)
+        self.create_subscription(JointState, p("joint_states_topic").value, self._on_guard_joint_state, 1)
 
         # action 客户端放在独立执行器线程里（忙轮询被隔离在本进程，不拖慢控制循环）
         self._action_node = rclpy.create_node("openarm_gripper_action_client")
@@ -116,9 +144,86 @@ class GripperCmdNode(Node):
         with self._lock:
             self.desired[side] = min(self.hi, max(self.lo, value))
 
+    def _on_guard_joint_state(self, msg: JointState) -> None:
+        name = self.get_parameter("right_gripper_joint").value
+        if name not in msg.name:
+            return
+        index = msg.name.index(name)
+        if index >= len(msg.position) or not math.isfinite(msg.position[index]):
+            return
+        with self._lock:
+            self._right_position = min(self.hi, max(self.lo, float(msg.position[index])))
+            self._right_position_time = time.monotonic()
+
+    def _guard_event(self, event, **fields):
+        with self._guard_log_lock:
+            if self._guard_log is None:
+                self._guard_log = self._guard_log_path.open('a', encoding='utf-8', buffering=1)
+            self._guard_log.write(json.dumps({'event': event, 'monotonic': time.monotonic(), **fields}, allow_nan=False) + '\n')
+
+    def _on_right_guard(self, msg: Float64MultiArray) -> None:
+        values = list(msg.data)
+        valid = len(values) == 4 and all(math.isfinite(value) for value in values)
+        valid = valid and values[0] in (0, 1) and values[1] in (0, 1) and values[2] >= 0 and values[3] > 0
+        with self._lock:
+            self._guard_enabled = bool(values[0]) if valid else True
+            self._guard_ready = bool(values[1]) if valid else False
+            self._guard_received = time.monotonic()
+            if valid and self._guard_enabled and self._guard_ready and values[2] > values[3]:
+                self._guard_latched = True
+            self._guard_event('input', valid=valid, values=values if valid else None)
+
+    def _right_guard_target(self, now, target, last):
+        blocked = self._guard_latched or (self._guard_enabled and
+                  (not self._guard_ready or now - self._guard_received > self._guard_timeout))
+        if blocked and self._guard_hold is None:
+            if self._right_goal_handle is not None and self._right_goal_closing:
+                future = self._right_goal_handle.cancel_goal_async()
+                future.add_done_callback(self._on_guard_cancel)
+                self._right_goal_handle = None
+            if self._right_position is not None and now - self._right_position_time <= self._guard_timeout:
+                self._guard_hold = self._right_position
+            else:
+                opening_without_state = abs(target-self.open_m) < 1e-6 or (last is not None and
+                    (target-last) * (self.open_m-self.closed_m) > 0 and abs(target-last) > 1e-6)
+                if opening_without_state:
+                    self._guard_latched = False
+                    self._guard_state('opening_no_joint', target=target)
+                    return target, False
+                self._guard_state('blocked_no_joint', target=None)
+                return None, True
+        reference = self._guard_hold
+        opening = reference is not None and (target - reference) * (self.open_m - self.closed_m) > 0 and abs(target-reference) > 1e-6
+        if opening:
+            self._guard_latched = False
+            self._guard_hold = None
+            self._guard_state('opening', target=target)
+            return target, False
+        if blocked:
+            self._guard_state('holding', target=self._guard_hold)
+            return self._guard_hold, True
+        self._guard_hold = None
+        self._guard_state('inactive' if not self._guard_enabled else 'clear', target=None)
+        return target, False
+
+    def _guard_state(self, state, **fields):
+        if self._guard_last_state != state:
+            self._guard_event('state', state=state, latched=self._guard_latched, **fields)
+            self._guard_last_state = state
+            self.get_logger().info(f'right tactile guard: {state}; log={self._guard_log_path}')
+
+    def _on_guard_cancel(self, future):
+        try:
+            result = future.result()
+            self._guard_event('cancel_response', return_code=int(result.return_code), canceled=len(result.goals_canceling))
+            if result.return_code != 0:
+                self.get_logger().error('Right gripper cancellation rejected; no new closing goals will be sent')
+        except Exception as exc:
+            self.get_logger().error(f'Right gripper cancellation failed: {exc}')
+
     def _spin(self) -> None:
         # 只负责 goal 发送与 action 回调；issued 发布在独立线程。
-        while rclpy.ok():
+        while rclpy.ok() and not self._stopping.is_set():
             try:
                 self._action_executor.spin_once(timeout_sec=0.0)
             except Exception:
@@ -134,7 +239,7 @@ class GripperCmdNode(Node):
 
     def _publish_loop(self) -> None:
         """固定 50 Hz 发布 issued（最后实际发出的值）；不受 executor 影响。"""
-        while rclpy.ok():
+        while rclpy.ok() and not self._stopping.is_set():
             for side in ("left", "right"):
                 with self._lock:
                     issued = self.last_sent[side]
@@ -143,39 +248,62 @@ class GripperCmdNode(Node):
                 self.pub[side].publish(msg)
             time.sleep(self._period)
 
-    def _on_goal_response(self, future) -> None:
+    def _on_goal_response(self, future, side=None, hold=False, closing=False, target=None) -> None:
         """消费 goal 响应与结果，避免 ActionClient 内部状态随发送次数累积。"""
         try:
             goal_handle = future.result()
-            if goal_handle is not None:
+            if goal_handle is not None and goal_handle.accepted:
+                if side == 'right':
+                    with self._lock:
+                        self._right_goal_handle = goal_handle
+                        self._right_goal_closing = closing or hold
+                        blocked = self._guard_latched or (self._guard_enabled and
+                                  (not self._guard_ready or time.monotonic()-self._guard_received > self._guard_timeout))
+                        opening_requested = self._guard_received > 0 and target is not None and (
+                            (self.desired['right']-target) * (self.open_m-self.closed_m) > 0 and
+                            abs(self.desired['right']-target) > 1e-6)
+                        if (blocked and closing and not hold) or opening_requested:
+                            goal_handle.cancel_goal_async().add_done_callback(self._on_guard_cancel)
                 result_future = goal_handle.get_result_async()
                 result_future.add_done_callback(lambda f: f.result())
-        except Exception:
-            pass
+            else:
+                self.get_logger().error(f'{side} gripper goal rejected (hold={hold})')
+            if side == 'right' and self._guard_log is not None:
+                self._guard_event('goal_response', accepted=bool(goal_handle is not None and goal_handle.accepted), hold=hold)
+        except Exception as exc:
+            self.get_logger().error(f'{side} gripper goal response failed: {exc}')
 
     def _tick(self) -> None:
         now = time.monotonic()
         for side in ("left", "right"):
+            hold = False
             with self._lock:
                 target = self.desired[side]
                 last = self.last_sent[side]
                 last_t = self.last_time[side]
+                if side == 'right' and (self._guard_enabled or self._guard_latched or self._guard_hold is not None):
+                    target, hold = self._right_guard_target(now, target, last)
+            if target is None:
+                continue
             changed = last is None or abs(target - last) > self.min_step
-            due = changed or (now - last_t) >= self.throttle_s
-            rate_ok = last is None or (now - last_t) >= self.min_goal_interval
+            urgent_hold = hold and (last is None or abs(target-last) > 1e-9)
+            due = urgent_hold or changed or (now - last_t) >= self.throttle_s
+            rate_ok = urgent_hold or last is None or (now - last_t) >= self.min_goal_interval
             if due and rate_ok:
                 client = self._gripper_clients[side]
                 if client.server_is_ready():
                     previous = self.open_m if last is None else last
-                    if (target - previous) * (self.closed_m - self.open_m) > 0:
+                    if not hold and (target - previous) * (self.closed_m - self.open_m) > 0:
                         elapsed = self._period if last is None else min(now - last_t, max(self.min_goal_interval, self._period))
                         step = min(abs(target - previous), self.closing_speed * elapsed)
                         target = previous + math.copysign(step, target - previous)
                     goal = GripperCommand.Goal()
                     goal.command.position = float(target)
                     goal.command.max_effort = 0.0
+                    reference = self._right_position if side == 'right' and self._right_position is not None else previous
+                    closing = (target-reference) * (self.closed_m-self.open_m) > 0
                     future = client.send_goal_async(goal)
-                    future.add_done_callback(self._on_goal_response)
+                    future.add_done_callback(lambda response, side=side, hold=hold, closing=closing, target=target: self._on_goal_response(response, side, hold, closing, target))
                     with self._lock:
                         self.last_sent[side] = target
                         self.last_time[side] = now
@@ -186,10 +314,15 @@ class GripperCmdNode(Node):
                     )
 
     def shutdown(self) -> None:
+        self._stopping.set()
+        self._spin_thread.join(timeout=1.0)
+        self._pub_thread.join(timeout=1.0)
         try:
             self._action_executor.shutdown(timeout_sec=0.3)
         except Exception:
             pass
+        if self._guard_log is not None:
+            self._guard_log.close()
         try:
             self._action_node.destroy_node()
         except Exception:

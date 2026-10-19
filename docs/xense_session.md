@@ -1,5 +1,24 @@
 # 千觉监测工作交接
 
+## 当前目标：右夹爪5N停止闭合（2026-10-18，单位已确认/配置启用）
+
+- 最新状态：用户确认力单位为N，配置已启用 `force_guard.enabled=true`、`force_unit=N`、`limit_n=5.0`。用户明确超限后应保持当前夹取位置，不自动张开；现有代码即此逻辑，只有操作者发出张开命令才复位。下方关闭/单位阻塞描述为历史调查记录，不代表当前配置。尚未擅自重启现场遥操作或驱动真夹爪，真实带载尚未验收。
+- 本次回归：实际ROS GripperActionController＋GenericSystem再次通过，超5N保持0.033m、缺失保持0.0286m、超时保持0.0242m；力下降不释放锁存，操作者张开才复位，左侧不变。进程返回0，产物 `/tmp/force_guard_controller_54zrxouf`。配置/力计算校验通过，当前已配置启用5N。
+- 真实双指无运动链路PASS：采集器加载当前启用配置，两指各10/16个独立采样，独立ROS订阅者收到10帧ready反馈和退出停用消息，脚本返回0。产物 `/tmp/force_guard_live_2euxo5lq/result.json`，日志 `/tmp/check_force_guard_live_units.log`。启动期间一指尚未ready曾告警，随后两指均就绪；未启动真机器人控制器，不能当作真机5N接触验证。下一步：操作者在安全状态下正常重启遥操作/采集器，现场监督带载验证；不要自动重启或无人试夹。
+
+### 此前调查记录（单位确认前）
+
+- 用户要求：数采时右手夹持力>5N停止闭合，其他不变，最小修改。已完成软件链路，尚未达成已启用真机5N保护；第三次阻塞核对后目标标记blocked，不能标complete。
+- 根因调查：只停发新目标不会停止控制器中已有闭合目标。本机Humble GripperActionController取消回调会读取实际位置并保持，新的位置目标可取代旧目标。实际实现取消旧动作＋首次实测关节位置锁定保持；无新鲜位置时取消活动动作、不发继续闭合。ForceResultant前三力后三力矩已从官方example_local.py核实，但官方README/API/Studio说明和手册均未说明牛顿单位，不能猜N。
+- 实现：data_collection/tactile.py配置校验和纯力计算；data_collection.py复用缓存30Hz发 `/gripper/right/tactile_guard`，协议[enabled,ready,max_force_N,limit_N]，退出发停用。gripper_cmd_node订阅该输入和原joint_states，仅右侧增加超力锁存、固定保持/张开复位、250ms看门狗。缺失只告警/可保存政策不变，但启用反馈后缺失暂缓闭合。左侧/2秒渐闭/数据格式和原B/摇杆/ESC不变。
+- 当前配置：tactile.force_guard.enabled=false、force_unit=UNVERIFIED、limit_n=5.0。仅确认本设备前三力单位确为N后才允许改force_unit=N并启用；若单位不同，需要明确换算，不能盲设N。尚未重启/驱动现场遥操作或真夹爪。
+- 已验证：/tmp/check_force_guard_payload.py力/力矩分离、逐指max不求和、=5与>5、缺失、未确认单位拒启用；/tmp/check_force_guard_publisher.py真实ROS订阅核对采集器timer的边界输出和退出停用，产物/tmp/force_guard_publisher_umq74qhk。
+- 外部终态：/tmp/check_force_guard_controller.py在独立ROS域176启动实际ros2_control GripperActionController＋mock_components/GenericSystem，真实关节位置超限后固定，力下降不松锁、张开复位、缺失/超时停闭合且允许张开，左侧继续到底；实际保持动作返回accepted=true。产物/tmp/force_guard_controller_38wwe558/result.json（超限保持0.033m，缺失0.0286m，超时0.0242m）。这是模拟硬件终态，不是真实接触力验证。
+- 原闭合回归：/tmp/check_gripper_closing.py左右均20步约2.04秒、张开约95ms、issued与实际发出目标一致。缺失episode保存/摇杆丢弃文件回归与py_compile/diff检查通过。
+- 第二目标回合进展：先写/tmp/check_force_guard_delayed_response.py复现迟到旧目标未取消（FAIL），再补右侧目标应答中的新旧张开意图核对；无新鲜关节状态时不反复取消安全张开目标。独立ROS域178的/tmp/check_force_guard_delayed_ros.py实际ActionServer收到迟到旧目标的取消，最新目标仍为张开；产物/tmp/force_guard_delayed_ros_ro7829zj，进程退出0（测试服务器在客户端退出时有清理告警，不是真机测试）。最终真实控制器＋假硬件重跑通过：/tmp/force_guard_controller_vhboosxn/result.json，保持/缺失/超时位置分别0.033/0.0286/0.0242m，保持目标accepted=true、左侧不变。
+- 采集器新增反馈topic无订阅者时的明确告警，提示保护未生效/需加载新版夹爪节点，避免仅代码改好但旧进程仍在运行的静默失效。语法/diff检查通过，部署配置仍关闭。
+- 阻塞（第三次核对，2026-10-18）：此前连续目标回合的单位阻塞仍未解除；本次再次核对配置仍为关闭/UNVERIFIED，控制器假硬件及迟到目标取消的外部验收产物存在，diff检查通过。尚无厂商/标定说明确认两只ForceResultant前三力单位为N或提供换算。不能将测试注入的5.01当作真设备牛顿校准，也不能擅自驱动夹爪接触验证。无新的安全可执行步骤，目标标记blocked，等待单位/换算依据；不是功能完成。解除后启用配置，进行真实双指到反馈topic的隔离检查，并在用户可监督安全条件下验实际夹持。实施计划docs/xense_force_guard_plan.md，用户指南同步。
+
 ## 当前：右手双指已接入与实读验收（2026-10-18）
 
 - 本地配置新增右手左指 right_left_finger=OG000981；保留右手右指 right_finger=OG000977。枚举确认两个设备，新设备实际图像/深度/六维力实读成功；序列号映射文件仍被gitignore，模板仅占位。

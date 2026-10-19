@@ -45,7 +45,7 @@ from rclpy.utilities import remove_ros_args
 from sensor_msgs.msg import CompressedImage, JointState, Joy
 from std_msgs.msg import Float32, Float64MultiArray
 from tf2_ros import Buffer, TransformException, TransformListener
-from tactile import TactilePool, TactileUnavailable, load_settings
+from tactile import TactilePool, TactileUnavailable, force_guard_payload, load_settings
 from tactile_preview import TactilePreview
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -833,6 +833,13 @@ class DataCollectionNode(Node):
         self._tactile = TactilePool(args.tactile_settings, self.datasets_dir)
         self._tactile_last_error = None
         self._tactile_episode_outcome = None
+        self._force_guard_pub = None
+        guard = args.tactile_settings.get('force_guard', {})
+        if guard.get('enabled', False):
+            self._force_guard_pub = self.create_publisher(Float64MultiArray, '/gripper/right/tactile_guard', 1)
+            self._force_guard_limit = guard['limit_n']
+            self.create_timer(1.0 / 30.0, self._publish_force_guard)
+            self.get_logger().warning(f'Right tactile force guard enabled: limit={self._force_guard_limit:g} N; verify device calibration before contact')
         if args.tactile_settings:
             self.create_timer(0.05, self._check_tactile_health)
         self.create_timer(2.0, self._report_status)
@@ -1174,6 +1181,16 @@ class DataCollectionNode(Node):
         else:
             self._report_tactile_missing(errors)
 
+    def _publish_force_guard(self):
+        if self._force_guard_pub.get_subscription_count() == 0:
+            self._warn_throttled('force_guard_no_receiver',
+                                 '限力反馈没有订阅者，右夹爪保护未生效；请确认已重启并加载新版 gripper_cmd_node。')
+        samples, errors = self._tactile.select_optional(time.perf_counter())
+        payload = force_guard_payload(samples, errors, self._force_guard_limit)
+        self._force_guard_pub.publish(Float64MultiArray(data=payload))
+        self._tactile.record('force_guard', enabled=True, ready=bool(payload[1]), force_n=payload[2],
+                             limit_n=payload[3], errors=errors)
+
     @staticmethod
     def _decode_compressed_image(msg: CompressedImage) -> np.ndarray:
         data = np.frombuffer(msg.data, dtype=np.uint8)
@@ -1300,7 +1317,11 @@ class DataCollectionNode(Node):
         try:
             self.stop_recording(save=True)
         finally:
-            self._tactile.close()
+            try:
+                if self._force_guard_pub is not None:
+                    self._force_guard_pub.publish(Float64MultiArray(data=[0.0, 0.0, 0.0, self._force_guard_limit]))
+            finally:
+                self._tactile.close()
 
 
 def parse_args(argv=None):

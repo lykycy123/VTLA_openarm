@@ -4,6 +4,8 @@
 
 ## 输入 / 输出话题
 
+独立 `gripper_cmd_node` 新增可选 `/gripper/right/tactile_guard`（Float64MultiArray，`[enabled, ready, max_force_N, limit_N]`）输入，仅限制右侧闭合。无此输入默认行为不变。启用后超力锁存，取消原目标并锁定当时实测开口，不自动张开；操作者张开才复位。输入/关节状态过期时不继续闭合，张开不受限。阈值反馈由原数采进程产生，不产生第二个夹爪命令源；接收端参数 `right_guard_topic`、`joint_states_topic`、`right_gripper_joint`、`guard_timeout_s`（默认0.25秒）可配置，不硬编码主机地址。用户确认N单位后，本机已配置启用5N阈值，需重启夹爪节点与采集器加载，真实带载尚未验收。原关闭速率、左侧及 issued 语义不变；完整启用/限制说明见根目录 `data_collection/README.md`。
+
 | 方向 | 话题 | 类型 | 说明 |
 |------|------|------|------|
 | 订阅 | `/joint_states` | `sensor_msgs/JointState` | 当前关节状态，用于同步 Placo 模型与 IK 初始解 |

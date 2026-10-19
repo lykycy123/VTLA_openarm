@@ -2,6 +2,30 @@
 
 新坑加最上面。格式：症状 → 根因 → 修法/教训 → ref。
 
+## 2026-10-18 旧夹爪目标的迟到应答可越过已经解除的限力锁存
+
+**症状**：限力反馈边界测试中，先有闭合请求、再触发保护并主动张开，旧请求晚到的accepted应答未触发取消。
+
+**根因**：应答回调只看此刻的blocked状态；主动张开已经清除锁存，所以这个快照不能代表旧目标是否仍符合最新意图。缺关节状态分支若无条件取消当前活动目标，也会反复取消安全张开。
+
+**修法/教训**：在应答中核对发送时的固定目标和最新张开意图，取消过时目标；记录活动目标是否为闭合/保持，缺状态时不反复取消张开目标。先有失败复现，再以独立ROS ActionServer实际收到取消、最新目标为张开作为外部证据，不能只检查回调分支。
+
+**ref**：/tmp/check_force_guard_delayed_response.py；/tmp/check_force_guard_delayed_ros.py；/tmp/force_guard_delayed_ros_ro7829zj/result.json；gripper_cmd_node.py::_on_goal_response。
+
+---
+
+## 2026-10-18 停发夹爪命令不等于停止已有闭合动作
+
+**症状**：调查限力反馈接入时发现，仅在超力后跳过send_goal无法撤销已交给位置控制器的闭合目标，不能当作停止夹持。
+
+**根因**：ROS位置Action目标在客户端静默后仍保留于控制器。issued是已发目标，不是此刻实际开口；用它作为保持位置也可能继续向内运动。六维力的后三项是力矩，整体求模同样不能当N阈值。
+
+**修法/教训**：取消活动目标、从新鲜/joint_states取得首次实测位置并固定为保持目标；缺状态则取消并不再闭合。实际ros2_control＋假硬件逐关节终态和目标accepted返回码验证，而非仅看客户端日志。未确认传感器牛顿单位时反馈必须保持关闭，不能将注入数值测试当作标定证明。
+
+**ref**：docs/xense_force_guard_plan.md；/opt/ros/humble/include/gripper_action_controller/gripper_controllers/gripper_action_controller_impl.hpp；/tmp/force_guard_controller_38wwe558/result.json。
+
+---
+
 ## 2026-10-18 单指全局缺失标记不能直接复用为双指面板状态
 
 **症状**：双指扩展审查发现，旧窗口把 episode 的全局 missing_reason 用于所有面板颜色，任一指曾缺失就会把健康指也标红；无法据此判断哪根指有问题。

@@ -40,6 +40,10 @@ tactile:
   fps: 30.0
   max_age_s: 0.1
   startup_timeout_s: 15.0
+  force_guard:
+    enabled: true
+    force_unit: N
+    limit_n: 5.0
 
 replay:
   # dataset: datasets/episode_0.hdf5   # 留空则自动选 datasets 下最新 episode_*.hdf5
