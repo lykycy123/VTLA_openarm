@@ -53,7 +53,7 @@ class GripperCmdNode(Node):
         # 两次 goal 的最小间隔：即使命令源在来回跳变，也不允许高频开合（10Hz 上限）
         self.declare_parameter("min_goal_interval_s", 0.1)
         self.declare_parameter("publish_rate", 50.0)
-        self.declare_parameter("closing_speed_m_s", 0.022)
+        self.declare_parameter("closing_speed_m_s", 0.044)
         self.declare_parameter("right_guard_topic", "/gripper/right/tactile_guard")
         self.declare_parameter("joint_states_topic", "/joint_states")
         self.declare_parameter("right_gripper_joint", "openarm_right_finger_joint1")

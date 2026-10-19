@@ -1,0 +1,608 @@
+{
+  "status": "PASS_DIGITAL_FIT_PROTOTYPE_ONLY",
+  "parts": {
+    "left_saddle": {
+      "watertight": true,
+      "winding_consistent": true,
+      "components": 1,
+      "step_solids": 1,
+      "step_valid": true,
+      "mesh_volume_mm3": 5846.026322661074,
+      "step_volume_mm3": 5845.846269337389,
+      "bounds_mm": [
+        [
+          1.0000000116860974e-07,
+          1.0000000116860974e-07,
+          0.0
+        ],
+        [
+          54.0,
+          22.0,
+          11.199999809265137
+        ]
+      ],
+      "stl_step_bounds_delta_mm": 2.90734863739317e-07,
+      "sha256": "2a8fc3efea59c77a1aed47964d1554da8329df38f9f43f5970875b9404ea1739",
+      "vtk_boundary_or_nonmanifold_edges": 0,
+      "vtk_volume_mm3": 5846.026322661077
+    },
+    "left_cap": {
+      "watertight": true,
+      "winding_consistent": true,
+      "components": 1,
+      "step_solids": 1,
+      "step_valid": true,
+      "mesh_volume_mm3": 6489.110974583538,
+      "step_volume_mm3": 6489.023039551466,
+      "bounds_mm": [
+        [
+          1.0000000116860974e-07,
+          1.0000000116860974e-07,
+          0.0
+        ],
+        [
+          54.0,
+          14.0,
+          11.699999809265137
+        ]
+      ],
+      "stl_step_bounds_delta_mm": 2.90734863739317e-07,
+      "sha256": "4e689e27ac25dcd87f8298b2160bbf881afdf2906977d9d24e4ecacb7a85a6fb",
+      "vtk_boundary_or_nonmanifold_edges": 0,
+      "vtk_volume_mm3": 6489.110974583529
+    },
+    "right_saddle": {
+      "watertight": true,
+      "winding_consistent": true,
+      "components": 1,
+      "step_solids": 1,
+      "step_valid": true,
+      "mesh_volume_mm3": 5846.026339802002,
+      "step_volume_mm3": 5845.846269339766,
+      "bounds_mm": [
+        [
+          1.0000000116860974e-07,
+          0.0,
+          0.0
+        ],
+        [
+          54.0,
+          22.0,
+          11.199999809265137
+        ]
+      ],
+      "stl_step_bounds_delta_mm": 2.90734863739317e-07,
+      "sha256": "efcf349b13a69a09ce4a3da21865790992bbcc8de87ef9c60efb60ef378ea9ff",
+      "vtk_boundary_or_nonmanifold_edges": 0,
+      "vtk_volume_mm3": 5846.026339801992
+    },
+    "right_cap": {
+      "watertight": true,
+      "winding_consistent": true,
+      "components": 1,
+      "step_solids": 1,
+      "step_valid": true,
+      "mesh_volume_mm3": 6489.1109627373735,
+      "step_volume_mm3": 6489.023037924904,
+      "bounds_mm": [
+        [
+          1.0000000116860974e-07,
+          1.0000000116860974e-07,
+          0.0
+        ],
+        [
+          54.0,
+          14.0,
+          11.699999809265137
+        ]
+      ],
+      "stl_step_bounds_delta_mm": 2.90734863739317e-07,
+      "sha256": "f6e49303a7b82a535703f92b64d662a28334493e99fdb552fa8337b4f81669c7",
+      "vtk_boundary_or_nonmanifold_edges": 0,
+      "vtk_volume_mm3": 6489.11096273737
+    },
+    "fit_coupon_saddle": {
+      "watertight": true,
+      "winding_consistent": true,
+      "components": 1,
+      "step_solids": 1,
+      "step_valid": true,
+      "mesh_volume_mm3": 1532.4249495033985,
+      "step_volume_mm3": 1532.3634538413987,
+      "bounds_mm": [
+        [
+          1.0000000116860974e-07,
+          1.0000000116860974e-07,
+          0.0
+        ],
+        [
+          54.0,
+          4.0,
+          11.199999809265137
+        ]
+      ],
+      "stl_step_bounds_delta_mm": 2.9073486196296017e-07,
+      "sha256": "a8766089f1fe7356f6d9a42987f5174f302c1bf5af99bfc049d1e10d84ca366e",
+      "vtk_boundary_or_nonmanifold_edges": 0,
+      "vtk_volume_mm3": 1532.4249495033973
+    },
+    "fit_coupon_cap": {
+      "watertight": true,
+      "winding_consistent": true,
+      "components": 1,
+      "step_solids": 1,
+      "step_valid": true,
+      "mesh_volume_mm3": 1619.9013407027476,
+      "step_volume_mm3": 1619.857356679175,
+      "bounds_mm": [
+        [
+          1.0000000116860974e-07,
+          1.0000000116860974e-07,
+          0.0
+        ],
+        [
+          54.0,
+          4.0,
+          11.699999809265137
+        ]
+      ],
+      "stl_step_bounds_delta_mm": 2.9073486196296017e-07,
+      "sha256": "12eee650d24b9d620ce620f2706573c28ee2f36c6dbcba5be0e1d33feef69790",
+      "vtk_boundary_or_nonmanifold_edges": 0,
+      "vtk_volume_mm3": 1619.901340702746
+    }
+  },
+  "sides": {
+    "left": {
+      "cad_intersection_volume_mm3": {
+        "saddle__cap_mm3": 0.0,
+        "sensor__saddle_mm3": 0.0,
+        "sensor__cap_mm3": 0.0
+      },
+      "finger_surface_samples": {
+        "saddle": {
+          "sample_count": 12047,
+          "inside_count": 0
+        },
+        "cap": {
+          "sample_count": 5397,
+          "inside_count": 0
+        },
+        "sensor": {
+          "sample_count": 12157,
+          "inside_count": 0
+        }
+      },
+      "finger_sections_checked": 485,
+      "sensor_flange_axes_clear": [
+        true,
+        true
+      ],
+      "vertical_gap_from_hand_envelope_mm": {
+        "saddle": 26.499400000000037,
+        "cap": 34.499399900000036,
+        "sensor": 27.999399895333994
+      }
+    },
+    "right": {
+      "cad_intersection_volume_mm3": {
+        "saddle__cap_mm3": 0.0,
+        "sensor__saddle_mm3": 0.0,
+        "sensor__cap_mm3": 0.0
+      },
+      "finger_surface_samples": {
+        "saddle": {
+          "sample_count": 12047,
+          "inside_count": 0
+        },
+        "cap": {
+          "sample_count": 5397,
+          "inside_count": 0
+        },
+        "sensor": {
+          "sample_count": 12157,
+          "inside_count": 0
+        }
+      },
+      "finger_sections_checked": 485,
+      "sensor_flange_axes_clear": [
+        true,
+        true
+      ],
+      "vertical_gap_from_hand_envelope_mm": {
+        "saddle": 26.499400000000037,
+        "cap": 34.499399900000036,
+        "sensor": 27.999399895333994
+      }
+    }
+  },
+  "motion": {
+    "0.0": {
+      "opposed_envelope_gap_mm": -37.02940372633814,
+      "safe": false
+    },
+    "21.0": {
+      "opposed_envelope_gap_mm": 4.970596273661862,
+      "safe": true
+    },
+    "21.25": {
+      "opposed_envelope_gap_mm": 5.470596273661862,
+      "safe": true
+    },
+    "21.5": {
+      "opposed_envelope_gap_mm": 5.970596273661862,
+      "safe": true
+    },
+    "21.75": {
+      "opposed_envelope_gap_mm": 6.470596273661862,
+      "safe": true
+    },
+    "22.0": {
+      "opposed_envelope_gap_mm": 6.970596273661862,
+      "safe": true
+    },
+    "22.25": {
+      "opposed_envelope_gap_mm": 7.470596273661862,
+      "safe": true
+    },
+    "22.5": {
+      "opposed_envelope_gap_mm": 7.970596273661862,
+      "safe": true
+    },
+    "22.75": {
+      "opposed_envelope_gap_mm": 8.470596273661862,
+      "safe": true
+    },
+    "23.0": {
+      "opposed_envelope_gap_mm": 8.970596273661862,
+      "safe": true
+    },
+    "23.25": {
+      "opposed_envelope_gap_mm": 9.470596273661862,
+      "safe": true
+    },
+    "23.5": {
+      "opposed_envelope_gap_mm": 9.970596273661862,
+      "safe": true
+    },
+    "23.75": {
+      "opposed_envelope_gap_mm": 10.470596273661862,
+      "safe": true
+    },
+    "24.0": {
+      "opposed_envelope_gap_mm": 10.970596273661862,
+      "safe": true
+    },
+    "24.25": {
+      "opposed_envelope_gap_mm": 11.470596273661862,
+      "safe": true
+    },
+    "24.5": {
+      "opposed_envelope_gap_mm": 11.970596273661862,
+      "safe": true
+    },
+    "24.75": {
+      "opposed_envelope_gap_mm": 12.470596273661862,
+      "safe": true
+    },
+    "25.0": {
+      "opposed_envelope_gap_mm": 12.970596273661862,
+      "safe": true
+    },
+    "25.25": {
+      "opposed_envelope_gap_mm": 13.470596273661862,
+      "safe": true
+    },
+    "25.5": {
+      "opposed_envelope_gap_mm": 13.970596273661862,
+      "safe": true
+    },
+    "25.75": {
+      "opposed_envelope_gap_mm": 14.470596273661862,
+      "safe": true
+    },
+    "26.0": {
+      "opposed_envelope_gap_mm": 14.970596273661862,
+      "safe": true
+    },
+    "26.25": {
+      "opposed_envelope_gap_mm": 15.470596273661862,
+      "safe": true
+    },
+    "26.5": {
+      "opposed_envelope_gap_mm": 15.970596273661862,
+      "safe": true
+    },
+    "26.75": {
+      "opposed_envelope_gap_mm": 16.47059627366186,
+      "safe": true
+    },
+    "27.0": {
+      "opposed_envelope_gap_mm": 16.97059627366186,
+      "safe": true
+    },
+    "27.25": {
+      "opposed_envelope_gap_mm": 17.47059627366186,
+      "safe": true
+    },
+    "27.5": {
+      "opposed_envelope_gap_mm": 17.97059627366186,
+      "safe": true
+    },
+    "27.75": {
+      "opposed_envelope_gap_mm": 18.47059627366186,
+      "safe": true
+    },
+    "28.0": {
+      "opposed_envelope_gap_mm": 18.97059627366186,
+      "safe": true
+    },
+    "28.25": {
+      "opposed_envelope_gap_mm": 19.47059627366186,
+      "safe": true
+    },
+    "28.5": {
+      "opposed_envelope_gap_mm": 19.97059627366186,
+      "safe": true
+    },
+    "28.75": {
+      "opposed_envelope_gap_mm": 20.47059627366186,
+      "safe": true
+    },
+    "29.0": {
+      "opposed_envelope_gap_mm": 20.97059627366186,
+      "safe": true
+    },
+    "29.25": {
+      "opposed_envelope_gap_mm": 21.47059627366186,
+      "safe": true
+    },
+    "29.5": {
+      "opposed_envelope_gap_mm": 21.97059627366186,
+      "safe": true
+    },
+    "29.75": {
+      "opposed_envelope_gap_mm": 22.47059627366186,
+      "safe": true
+    },
+    "30.0": {
+      "opposed_envelope_gap_mm": 22.97059627366186,
+      "safe": true
+    },
+    "30.25": {
+      "opposed_envelope_gap_mm": 23.47059627366186,
+      "safe": true
+    },
+    "30.5": {
+      "opposed_envelope_gap_mm": 23.97059627366186,
+      "safe": true
+    },
+    "30.75": {
+      "opposed_envelope_gap_mm": 24.47059627366186,
+      "safe": true
+    },
+    "31.0": {
+      "opposed_envelope_gap_mm": 24.97059627366186,
+      "safe": true
+    },
+    "31.25": {
+      "opposed_envelope_gap_mm": 25.47059627366186,
+      "safe": true
+    },
+    "31.5": {
+      "opposed_envelope_gap_mm": 25.97059627366186,
+      "safe": true
+    },
+    "31.75": {
+      "opposed_envelope_gap_mm": 26.47059627366186,
+      "safe": true
+    },
+    "32.0": {
+      "opposed_envelope_gap_mm": 26.97059627366186,
+      "safe": true
+    },
+    "32.25": {
+      "opposed_envelope_gap_mm": 27.47059627366186,
+      "safe": true
+    },
+    "32.5": {
+      "opposed_envelope_gap_mm": 27.97059627366186,
+      "safe": true
+    },
+    "32.75": {
+      "opposed_envelope_gap_mm": 28.47059627366186,
+      "safe": true
+    },
+    "33.0": {
+      "opposed_envelope_gap_mm": 28.97059627366186,
+      "safe": true
+    },
+    "33.25": {
+      "opposed_envelope_gap_mm": 29.47059627366186,
+      "safe": true
+    },
+    "33.5": {
+      "opposed_envelope_gap_mm": 29.97059627366186,
+      "safe": true
+    },
+    "33.75": {
+      "opposed_envelope_gap_mm": 30.47059627366186,
+      "safe": true
+    },
+    "34.0": {
+      "opposed_envelope_gap_mm": 30.97059627366186,
+      "safe": true
+    },
+    "34.25": {
+      "opposed_envelope_gap_mm": 31.47059627366186,
+      "safe": true
+    },
+    "34.5": {
+      "opposed_envelope_gap_mm": 31.97059627366186,
+      "safe": true
+    },
+    "34.75": {
+      "opposed_envelope_gap_mm": 32.47059627366186,
+      "safe": true
+    },
+    "35.0": {
+      "opposed_envelope_gap_mm": 32.97059627366186,
+      "safe": true
+    },
+    "35.25": {
+      "opposed_envelope_gap_mm": 33.47059627366186,
+      "safe": true
+    },
+    "35.5": {
+      "opposed_envelope_gap_mm": 33.97059627366186,
+      "safe": true
+    },
+    "35.75": {
+      "opposed_envelope_gap_mm": 34.47059627366186,
+      "safe": true
+    },
+    "36.0": {
+      "opposed_envelope_gap_mm": 34.97059627366186,
+      "safe": true
+    },
+    "36.25": {
+      "opposed_envelope_gap_mm": 35.47059627366186,
+      "safe": true
+    },
+    "36.5": {
+      "opposed_envelope_gap_mm": 35.97059627366186,
+      "safe": true
+    },
+    "36.75": {
+      "opposed_envelope_gap_mm": 36.47059627366186,
+      "safe": true
+    },
+    "37.0": {
+      "opposed_envelope_gap_mm": 36.97059627366186,
+      "safe": true
+    },
+    "37.25": {
+      "opposed_envelope_gap_mm": 37.47059627366186,
+      "safe": true
+    },
+    "37.5": {
+      "opposed_envelope_gap_mm": 37.97059627366186,
+      "safe": true
+    },
+    "37.75": {
+      "opposed_envelope_gap_mm": 38.47059627366186,
+      "safe": true
+    },
+    "38.0": {
+      "opposed_envelope_gap_mm": 38.97059627366186,
+      "safe": true
+    },
+    "38.25": {
+      "opposed_envelope_gap_mm": 39.47059627366186,
+      "safe": true
+    },
+    "38.5": {
+      "opposed_envelope_gap_mm": 39.97059627366186,
+      "safe": true
+    },
+    "38.75": {
+      "opposed_envelope_gap_mm": 40.47059627366186,
+      "safe": true
+    },
+    "39.0": {
+      "opposed_envelope_gap_mm": 40.97059627366186,
+      "safe": true
+    },
+    "39.25": {
+      "opposed_envelope_gap_mm": 41.47059627366186,
+      "safe": true
+    },
+    "39.5": {
+      "opposed_envelope_gap_mm": 41.97059627366186,
+      "safe": true
+    },
+    "39.75": {
+      "opposed_envelope_gap_mm": 42.47059627366186,
+      "safe": true
+    },
+    "40.0": {
+      "opposed_envelope_gap_mm": 42.97059627366186,
+      "safe": true
+    },
+    "40.25": {
+      "opposed_envelope_gap_mm": 43.47059627366186,
+      "safe": true
+    },
+    "40.5": {
+      "opposed_envelope_gap_mm": 43.97059627366186,
+      "safe": true
+    },
+    "40.75": {
+      "opposed_envelope_gap_mm": 44.47059627366186,
+      "safe": true
+    },
+    "41.0": {
+      "opposed_envelope_gap_mm": 44.97059627366186,
+      "safe": true
+    },
+    "41.25": {
+      "opposed_envelope_gap_mm": 45.47059627366186,
+      "safe": true
+    },
+    "41.5": {
+      "opposed_envelope_gap_mm": 45.97059627366186,
+      "safe": true
+    },
+    "41.75": {
+      "opposed_envelope_gap_mm": 46.47059627366186,
+      "safe": true
+    },
+    "42.0": {
+      "opposed_envelope_gap_mm": 46.97059627366186,
+      "safe": true
+    },
+    "42.25": {
+      "opposed_envelope_gap_mm": 47.47059627366186,
+      "safe": true
+    },
+    "42.5": {
+      "opposed_envelope_gap_mm": 47.97059627366186,
+      "safe": true
+    },
+    "42.75": {
+      "opposed_envelope_gap_mm": 48.47059627366186,
+      "safe": true
+    },
+    "43.0": {
+      "opposed_envelope_gap_mm": 48.97059627366186,
+      "safe": true
+    },
+    "43.25": {
+      "opposed_envelope_gap_mm": 49.47059627366186,
+      "safe": true
+    },
+    "43.5": {
+      "opposed_envelope_gap_mm": 49.97059627366186,
+      "safe": true
+    },
+    "43.75": {
+      "opposed_envelope_gap_mm": 50.47059627366186,
+      "safe": true
+    },
+    "44.0": {
+      "opposed_envelope_gap_mm": 50.97059627366186,
+      "safe": true
+    }
+  },
+  "limitations": [
+    "CAD validation is not physical fit or proof of load capacity.",
+    "Original DAE is not watertight: finger checks use sampled surface evidence, not a solid collision certificate.",
+    "Cable and connector envelope, screw heads on the sensor, liner friction and material strength are not verified.",
+    "q=0 is unsafe with this mount. Controller settings have NOT been changed."
+  ],
+  "recommended_q_min_mm": 21,
+  "geometric_zero_gap_q_mm": 18.51470186316907,
+  "maximum_opposed_envelope_gap_mm": 50.97059627366186,
+  "assembly_step_valid": true,
+  "glb_geometry_count": 9
+}

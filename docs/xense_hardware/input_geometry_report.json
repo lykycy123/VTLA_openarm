@@ -1,0 +1,59 @@
+{
+  "status": "input_geometry_verified_mount_decision_pending",
+  "length_unit": "mm",
+  "bounds_method": "BRepBndLib.AddOptimal(useTriangulation=False,useShapeTolerance=False)",
+  "sensor_step": "docs/xense_hardware/WS\u4f20\u611f\u5668\u6a21\u578b.stp",
+  "step_solid_count": 2,
+  "step_solids_valid": [
+    true,
+    true
+  ],
+  "sensor_bounds_min": [
+    -6.5000001046660385,
+    -0.0001261475801296696,
+    -13.50003476018559
+  ],
+  "sensor_bounds_max": [
+    46.300012450969994,
+    22.01470191317212,
+    13.500034855925382
+  ],
+  "sensor_extent": [
+    52.80001255563603,
+    22.01482806075225,
+    27.00006961611097
+  ],
+  "flange_hole_diameter": 3.2,
+  "flange_hole_pitch": 10.0,
+  "flange_hole_axis": [
+    0,
+    -1,
+    0
+  ],
+  "flange_hole_centers": [
+    [
+      -3.25,
+      0,
+      5.001246507549
+    ],
+    [
+      -3.25,
+      0,
+      -4.998753492451
+    ]
+  ],
+  "hole_centers_note": "Positions on axis at STEP Y=0; not hole-depth or thread specification.",
+  "left_finger_dae_with_visual_offset_bounds": [
+    [
+      -30.49897,
+      -5.761429999999997,
+      -4.400499999999965
+    ],
+    [
+      30.50102,
+      27.5,
+      80.5009
+    ]
+  ],
+  "printable_parts_delivered": false
+}

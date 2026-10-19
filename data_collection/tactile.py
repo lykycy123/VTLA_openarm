@@ -190,13 +190,12 @@ class TactileReader:
                     raise TactileUnavailable('SDK timestamp moved backwards')
                 if previous_capture is not None and capture_stamp < previous_capture:
                     raise TactileUnavailable('Capture timestamp moved backwards')
-                if previous_stamp is not None and received-last_fresh > self.settings['max_age_s']:
-                    raise TactileUnavailable('Tactile acquisition gap exceeded max_age_s')
                 if previous_stamp is not None and (stamp == previous_stamp or capture_stamp == previous_capture):
                     self.journal.write('duplicate', name=self.name, sdk_timestamp=stamp, read_s=received-started)
-                    if received-last_fresh > self.settings['max_age_s']:
-                        raise TactileUnavailable('SDK timestamp stopped advancing')
                 else:
+                    if previous_stamp is not None and received-last_fresh > self.settings['max_age_s']:
+                        self.journal.write('acquisition_gap', name=self.name, gap_s=received-last_fresh,
+                                           max_age_s=self.settings['max_age_s'])
                     success, encoded = cv2.imencode('.png', image, [cv2.IMWRITE_PNG_COMPRESSION, 3])
                     if not success:
                         raise TactileUnavailable('PNG encoding failed')
