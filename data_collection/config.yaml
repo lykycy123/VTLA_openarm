@@ -36,9 +36,11 @@ collection:
 tactile:
   enabled: true
   preview: true
+  depth_range_mm: [0.0, 0.3]
   devices_file: data_collection/tactile.local.yaml
   fps: 30.0
   max_age_s: 0.1
+  stream_timeout_s: 1.0
   startup_timeout_s: 15.0
   force_guard:
     enabled: true

@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import threading
 import time
+import zlib
 
 import cv2
 import numpy as np
@@ -32,8 +33,15 @@ def load_settings(section, repo_dir):
     if settings['fps'] > 120 or settings['max_age_s'] >= 1:
         raise ValueError('tactile requires fps <= 120 and max_age_s < 1 second')
     settings['preview'] = section.get('preview', True)
+    settings['stream_timeout_s'] = float(section.get('stream_timeout_s', 1.0))
+    if not math.isfinite(settings['stream_timeout_s']) or settings['stream_timeout_s'] <= settings['max_age_s']:
+        raise ValueError('tactile.stream_timeout_s must be finite and greater than max_age_s')
     if not isinstance(settings['preview'], bool):
         raise ValueError('tactile.preview must be true or false')
+    depth_range = np.asarray(section.get('depth_range_mm', [0.0, 0.3]), dtype=float)
+    if depth_range.shape != (2,) or not np.isfinite(depth_range).all() or depth_range[0] >= depth_range[1]:
+        raise ValueError('tactile.depth_range_mm requires finite MIN < MAX')
+    settings['depth_range_mm'] = depth_range.tolist()
     path = Path(section.get('devices_file', 'data_collection/tactile.local.yaml')).expanduser()
     if not path.is_absolute():
         path = repo_dir / path
@@ -80,6 +88,12 @@ def force_guard_payload(samples, errors, limit_n):
 
 
 @dataclass(frozen=True)
+class ForceSample:
+    force_resultant: np.ndarray
+    received: float
+
+
+@dataclass(frozen=True)
 class TactileSample:
     sample_id: int
     image: bytes
@@ -89,6 +103,12 @@ class TactileSample:
     available: float
     sdk_timestamp: float
     capture_timestamp: float
+    depth: bytes
+    depth_shape: tuple
+    depth_dtype: str
+
+    def decode_depth(self):
+        return np.frombuffer(zlib.decompress(self.depth), dtype=np.dtype(self.depth_dtype)).reshape(self.depth_shape)
 
 
 class Journal:
@@ -119,6 +139,7 @@ class TactileReader:
         self.error = None
         self.started = time.perf_counter()
         self._samples = deque(maxlen=math.ceil(settings['fps']) + 3)
+        self._force_sample = None
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name=f'tactile-{name}', daemon=True)
@@ -140,8 +161,20 @@ class TactileReader:
             state = 'startup timed out' if elapsed > self.settings['startup_timeout_s'] else 'not ready'
             raise TactileUnavailable(f'{self.name}: {state}; no completed sample before main frame')
         age = timestamp - sample.received
+        if age < 0 or timestamp-sample.available > self.settings.get('stream_timeout_s', 1.0):
+            raise TactileUnavailable(f'{self.name}: tactile stream stopped, age={age:.3f}s')
+        return sample
+
+    def select_force(self, timestamp):
+        with self._lock:
+            sample, error = self._force_sample, self.error
+        if error is not None:
+            raise TactileUnavailable(f'{self.name}: {error}')
+        if sample is None:
+            raise TactileUnavailable(f'{self.name}: force not ready')
+        age = timestamp - sample.received
         if not 0 <= age <= self.settings['max_age_s']:
-            raise TactileUnavailable(f'{self.name}: stale tactile frame, age={age:.3f}s')
+            raise TactileUnavailable(f'{self.name}: stale force, age={age:.3f}s')
         return sample
 
     def request_stop(self):
@@ -158,7 +191,7 @@ class TactileReader:
             from xensesdk import Sensor
             self.sdk_version = importlib.metadata.version('xensesdk')
             self.journal.write('opening', name=self.name, serial=self.serial,
-                               sdk_version=self.sdk_version, outputs=['Rectify', 'ForceResultant', 'TimeStamp', 'CaptureTimeStamp'])
+                               sdk_version=self.sdk_version, outputs=['Rectify', 'Depth', 'ForceResultant', 'TimeStamp', 'CaptureTimeStamp'])
             devices = Sensor.scanSerialNumber()
             if self.serial not in devices:
                 raise TactileUnavailable(f'serial {self.serial} not connected; available={devices}')
@@ -172,16 +205,19 @@ class TactileReader:
             sample_id = 0
             while not self._stop.is_set():
                 started = time.perf_counter()
-                image, force, stamp, capture_stamp = sensor.selectSensorInfo(
-                    Sensor.OutputType.Rectify, Sensor.OutputType.ForceResultant,
+                image, depth, force, stamp, capture_stamp = sensor.selectSensorInfo(
+                    Sensor.OutputType.Rectify, Sensor.OutputType.Depth, Sensor.OutputType.ForceResultant,
                     Sensor.OutputType.TimeStamp, Sensor.OutputType.CaptureTimeStamp,
                 )
                 received = time.perf_counter()
                 image = np.asarray(image)
+                depth = np.asarray(depth)
                 force = np.asarray(force)
                 stamp, capture_stamp = float(stamp), float(capture_stamp)
                 if image.ndim != 3 or image.shape[2] != 3 or image.dtype != np.uint8 or not image.size:
                     raise TactileUnavailable(f'invalid image {image.shape}/{image.dtype}')
+                if depth.shape != image.shape[:2] or not np.issubdtype(depth.dtype, np.floating) or not np.isfinite(depth).all():
+                    raise TactileUnavailable(f'invalid Depth {depth.shape}/{depth.dtype}')
                 if force.shape != (6,) or not np.issubdtype(force.dtype, np.floating) or not np.isfinite(force).all():
                     raise TactileUnavailable(f'invalid ForceResultant {force.shape}/{force.dtype}')
                 if not math.isfinite(stamp) or not math.isfinite(capture_stamp):
@@ -193,18 +229,23 @@ class TactileReader:
                 if previous_stamp is not None and (stamp == previous_stamp or capture_stamp == previous_capture):
                     self.journal.write('duplicate', name=self.name, sdk_timestamp=stamp, read_s=received-started)
                 else:
+                    force = force.copy()
+                    force.setflags(write=False)
+                    with self._lock:
+                        self._force_sample = ForceSample(force, received)
                     if previous_stamp is not None and received-last_fresh > self.settings['max_age_s']:
                         self.journal.write('acquisition_gap', name=self.name, gap_s=received-last_fresh,
                                            max_age_s=self.settings['max_age_s'])
                     success, encoded = cv2.imencode('.png', image, [cv2.IMWRITE_PNG_COMPRESSION, 3])
                     if not success:
                         raise TactileUnavailable('PNG encoding failed')
-                    force = force.copy()
-                    force.setflags(write=False)
                     payload = encoded.tobytes()
+                    depth_bytes = depth.tobytes()
+                    compressed_depth = zlib.compress(depth_bytes, level=1)
                     sample_id += 1
                     sample = TactileSample(sample_id, payload, tuple(image.shape), force,
-                                            received, time.perf_counter(), stamp, capture_stamp)
+                                            received, time.perf_counter(), stamp, capture_stamp,
+                                            compressed_depth, tuple(depth.shape), depth.dtype.str)
                     with self._lock:
                         self._samples.append(sample)
                     previous_stamp, previous_capture, last_fresh = stamp, capture_stamp, received
@@ -213,6 +254,9 @@ class TactileReader:
                                        capture_timestamp=capture_stamp, read_s=received-started,
                                        encode_s=sample.available-received, image_bytes=len(payload),
                                        shape=list(image.shape), image_sha256=hashlib.sha256(image.tobytes()).hexdigest(),
+                                       depth_shape=list(depth.shape), depth_dtype=depth.dtype.str,
+                                       depth_bytes=len(compressed_depth), depth_min_mm=float(depth.min()),
+                                       depth_max_mm=float(depth.max()), depth_sha256=hashlib.sha256(depth_bytes).hexdigest(),
                                        force_resultant=force.tolist())
                 self._stop.wait(max(0, 1/self.settings['fps']-(time.perf_counter()-started)))
         except Exception as exc:
@@ -250,6 +294,17 @@ class TactilePool:
         for name, reader in self.readers.items():
             try:
                 samples[name] = reader.select(timestamp)
+            except TactileUnavailable as exc:
+                samples[name] = None
+                errors[name] = str(exc)
+        return samples, errors
+
+    def select_force_optional(self, timestamp):
+        samples = {}
+        errors = {}
+        for name, reader in self.readers.items():
+            try:
+                samples[name] = reader.select_force(timestamp)
             except TactileUnavailable as exc:
                 samples[name] = None
                 errors[name] = str(exc)

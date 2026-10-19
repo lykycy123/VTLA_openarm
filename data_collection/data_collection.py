@@ -62,7 +62,7 @@ RIGHT_GRIPPER_INDEX = 15
 LOADED_JOINTS = ("openarm_left_joint1", "openarm_left_joint4", "openarm_left_joint7",
                  "openarm_right_joint1", "openarm_right_joint4", "openarm_right_joint7")
 MIN_CMD_GAP_RAD = 0.02
-SCHEMA_VERSION = "1.4"
+SCHEMA_VERSION = "1.5"
 # intent 通道有效期：ik_teleop 只在有笛卡尔目标时按 50 Hz 发布
 INTENT_MAX_AGE_S = 0.05
 # 命令通道新鲜度门：超过该值的帧直接跳过，避免把陈旧命令当标签
@@ -73,7 +73,7 @@ GRIPPER_CMD_P95_LIMIT_S = 0.15
 # 录制断档门：单帧间隔超过 0.5s 直接拒绝；0.25s 以上只告警
 MAX_FRAME_GAP_S = 0.5
 FRAME_GAP_WARN_S = 0.25
-PIPELINE_VERSION = "1.5"
+PIPELINE_VERSION = "1.7"
 # 手柄事件：Joy.buttons = [A,B,X,Y,左菜单,右菜单,左摇杆按下,右摇杆按下]
 JOY_BTN_B = 1
 JOY_BTN_RIGHT_STICK = 7
@@ -455,8 +455,10 @@ class EpisodeBuffer:
         for name, sample in tactile.items():
             if sample is None:
                 self.note_missing(f"{name}: 触觉缺失", name)
-            elif sample.available > timestamp or not 0 <= timestamp - sample.received <= self.tactile_settings["max_age_s"]:
-                raise ValueError(f"{name}: 触觉帧不满足主时间戳因果/新鲜度约束")
+            elif not sample.received <= sample.available <= timestamp:
+                raise ValueError(f"{name}: 触觉帧不满足主时间戳因果约束")
+            elif timestamp-sample.available > self.tactile_settings.get("stream_timeout_s", 1.0):
+                raise ValueError(f"{name}: 触觉数据流停止更新")
         if self.wall_clock_start is None:
             self.wall_clock_start = time.time()
         self.timestamp.append(float(timestamp))
@@ -490,6 +492,7 @@ class EpisodeBuffer:
             if len(samples) != self.frame_count:
                 raise TactileUnavailable(f"{name}: 触觉帧数与主帧不一致")
             shape = next((sample.image_shape for sample in samples if sample is not None), None)
+            depth_format = next(((sample.depth_shape, sample.depth_dtype) for sample in samples if sample is not None), None)
             for timestamp, sample in zip(times, samples):
                 if sample is None:
                     continue
@@ -497,11 +500,16 @@ class EpisodeBuffer:
                     raise TactileUnavailable(f"{name}: 触觉图像损坏或形状发生变化")
                 if sample.force_resultant.shape != (6,) or not np.isfinite(sample.force_resultant).all():
                     raise TactileUnavailable(f"{name}: 六维力无效")
+                if (sample.depth_shape, sample.depth_dtype) != depth_format or sample.depth_shape != shape[:2]:
+                    raise TactileUnavailable(f"{name}: 深度形状或dtype发生变化")
+                depth = sample.decode_depth()
+                if not np.issubdtype(depth.dtype, np.floating) or not np.isfinite(depth).all():
+                    raise TactileUnavailable(f"{name}: 深度无效")
                 values = [sample.received, sample.available, sample.sdk_timestamp, sample.capture_timestamp]
                 if not np.isfinite(values).all() or not sample.received <= sample.available <= timestamp:
                     raise TactileUnavailable(f"{name}: 触觉时间戳无效或使用了未来帧")
-                if not 0 <= timestamp - sample.received <= self.tactile_settings["max_age_s"]:
-                    raise TactileUnavailable(f"{name}: 触觉帧过期")
+                if timestamp-sample.available > self.tactile_settings.get("stream_timeout_s", 1.0):
+                    raise TactileUnavailable(f"{name}: 触觉数据流停止更新")
 
     def _write_tactile(self, observations, meta, config):
         if not self.tactile:
@@ -512,19 +520,29 @@ class EpisodeBuffer:
             group = tactile_group.create_group(name)
             valid = np.asarray([sample is not None for sample in samples], dtype=bool)
             group.create_dataset("valid", data=valid)
-            group.attrs["missing_policy"] = "valid=false; empty image; NaN force/times; sample_id=-1"
+            group.attrs["missing_policy"] = "valid=false; empty image; NaN depth/force/times; sample_id=-1"
             self._write_compressed_images(group, "image", [sample.image if sample is not None else b"" for sample in samples])
             group["image"].attrs["encoding"] = "png"
             group["image"].attrs["color_order"] = "BGR"
             group["image"].attrs["decoded_shape"] = next((sample.image_shape for sample in samples if sample is not None), (0, 0, 0))
+            depth_shape, depth_dtype = next(((sample.depth_shape, sample.depth_dtype) for sample in samples if sample is not None), ((0, 0), "<f4"))
+            depth_dataset = group.create_dataset("depth", shape=(len(samples), *depth_shape), dtype=np.dtype(depth_dtype),
+                                                 compression="gzip", compression_opts=1, shuffle=True, fillvalue=np.nan)
+            depth_dataset.attrs["units"] = "mm"
+            depth_dataset.attrs["source"] = "SDK Depth; lossless; no normalization"
+            depth_dataset.attrs["all_missing"] = not bool(valid.any())
+            for index, sample in enumerate(samples):
+                if sample is not None:
+                    depth_dataset[index] = sample.decode_depth()
             force = group.create_dataset("force_resultant", data=np.stack([sample.force_resultant if sample is not None else np.full(6, np.nan) for sample in samples]))
             force.attrs["units"] = "SDK-native; no conversion"
             force.attrs["component_order"] = "SDK ForceResultant order; no reordering"
             metadata = tactile_meta.create_group(name)
             metadata.attrs["serial"] = self.tactile_settings["sensors"][name]["serial"]
             metadata.attrs["sdk_version"] = config.get("tactile_metadata", {}).get(name, {}).get("sdk_version", "unknown")
-            metadata.attrs["match_policy"] = "latest available <= main perf_counter; age uses received perf_counter"
+            metadata.attrs["match_policy"] = "latest completed sample <= main perf_counter; reuse allowed until stream timeout; age uses received"
             metadata.attrs["max_age_s"] = self.tactile_settings["max_age_s"]
+            metadata.attrs["stream_timeout_s"] = self.tactile_settings.get("stream_timeout_s", 1.0)
             for field in ("received", "available", "sdk_timestamp", "capture_timestamp", "sample_id"):
                 metadata.create_dataset(field, data=np.asarray([getattr(sample, field) if sample is not None else (-1 if field == "sample_id" else np.nan) for sample in samples]))
             metadata.create_dataset("age", data=np.asarray(self.timestamp) - metadata["received"][:])
@@ -1185,11 +1203,12 @@ class DataCollectionNode(Node):
         if self._force_guard_pub.get_subscription_count() == 0:
             self._warn_throttled('force_guard_no_receiver',
                                  '限力反馈没有订阅者，右夹爪保护未生效；请确认已重启并加载新版 gripper_cmd_node。')
-        samples, errors = self._tactile.select_optional(time.perf_counter())
+        samples, errors = self._tactile.select_force_optional(time.perf_counter())
         payload = force_guard_payload(samples, errors, self._force_guard_limit)
         self._force_guard_pub.publish(Float64MultiArray(data=payload))
         self._tactile.record('force_guard', enabled=True, ready=bool(payload[1]), force_n=payload[2],
-                             limit_n=payload[3], errors=errors)
+                             limit_n=payload[3], errors=errors,
+                             force_age_s={name: time.perf_counter()-sample.received for name, sample in samples.items() if sample is not None})
 
     @staticmethod
     def _decode_compressed_image(msg: CompressedImage) -> np.ndarray:
@@ -1305,7 +1324,7 @@ class DataCollectionNode(Node):
             with self._lock:
                 failure = self.episode.missing_reason
             self.get_logger().info("Tactile=%s devices=%s" % (
-                "MISSING (save allowed): " + failure if failure else "PNG + ForceResultant",
+                "MISSING (save allowed): " + failure if failure else "PNG + Depth(mm) + ForceResultant",
                 ",".join(self._tactile.readers),
             ))
 

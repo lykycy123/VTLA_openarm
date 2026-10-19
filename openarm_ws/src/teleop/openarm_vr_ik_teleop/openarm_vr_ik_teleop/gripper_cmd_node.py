@@ -58,6 +58,7 @@ class GripperCmdNode(Node):
         self.declare_parameter("joint_states_topic", "/joint_states")
         self.declare_parameter("right_gripper_joint", "openarm_right_finger_joint1")
         self.declare_parameter("guard_timeout_s", 0.25)
+        self.declare_parameter("guard_recovery_s", 0.2)
 
         p = self.get_parameter
         self.open_m = float(p("gripper_open_m").value)
@@ -79,9 +80,13 @@ class GripperCmdNode(Node):
         self._guard_enabled = False
         self._guard_ready = False
         self._guard_received = 0.0
+        self._guard_healthy_since = None
         self._guard_latched = False
         self._guard_hold = None
         self._guard_timeout = float(p("guard_timeout_s").value)
+        self._guard_recovery = float(p("guard_recovery_s").value)
+        if not math.isfinite(self._guard_recovery) or self._guard_recovery < 0:
+            raise ValueError("guard_recovery_s must be finite and nonnegative")
         if not math.isfinite(self._guard_timeout) or self._guard_timeout <= 0:
             raise ValueError("guard_timeout_s must be finite and positive")
         self._right_position = None
@@ -166,12 +171,19 @@ class GripperCmdNode(Node):
         valid = len(values) == 4 and all(math.isfinite(value) for value in values)
         valid = valid and values[0] in (0, 1) and values[1] in (0, 1) and values[2] >= 0 and values[3] > 0
         with self._lock:
+            now = time.monotonic()
+            fresh = valid and bool(values[0]) and bool(values[1])
+            if not fresh or now-self._guard_received > self._guard_timeout:
+                self._guard_healthy_since = None
+            if fresh and self._guard_healthy_since is None:
+                self._guard_healthy_since = now
             self._guard_enabled = bool(values[0]) if valid else True
-            self._guard_ready = bool(values[1]) if valid else False
-            self._guard_received = time.monotonic()
-            if valid and self._guard_enabled and self._guard_ready and values[2] > values[3]:
+            self._guard_ready = fresh and now-self._guard_healthy_since >= self._guard_recovery
+            self._guard_received = now
+            if fresh and values[2] > values[3]:
                 self._guard_latched = True
-            self._guard_event('input', valid=valid, values=values if valid else None)
+            self._guard_event('input', valid=valid, values=values if valid else None,
+                              closing_ready=self._guard_ready, healthy_since=self._guard_healthy_since)
 
     def _right_guard_target(self, now, target, last):
         blocked = self._guard_latched or (self._guard_enabled and
@@ -193,7 +205,8 @@ class GripperCmdNode(Node):
                 self._guard_state('blocked_no_joint', target=None)
                 return None, True
         reference = self._guard_hold
-        opening = reference is not None and (target - reference) * (self.open_m - self.closed_m) > 0 and abs(target-reference) > 1e-6
+        opening = abs(target-self.open_m) < 1e-6 or (reference is not None and
+                  (target-reference) * (self.open_m-self.closed_m) > 0 and abs(target-reference) > 1e-6)
         if opening:
             self._guard_latched = False
             self._guard_hold = None

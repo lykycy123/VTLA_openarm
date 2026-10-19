@@ -17,10 +17,11 @@ python -m pip check
 
 ### 数采触觉实时窗口
 
-沿用菜单 **13** 或原采集命令启动，启用触觉时默认自动打开实时窗口，无需另开 `tools/xense_monitor.py`（不要让两个进程争用传感器）。窗口复用采集线程缓存，不另读设备；约 10 Hz 刷新显示，不改变原主帧匹配和触觉采样频率。
+沿用菜单 **13** 或原采集命令启动，启用触觉时默认自动打开实时窗口，无需另开 `tools/xense_monitor.py`（不要让两个进程争用传感器）。窗口复用采集线程缓存，不另读设备；约10Hz刷新显示，主帧匹配不变，触觉fps为读取频率上限，实际频率受SDK和无损编码耗时影响。
 
-- 左右并排显示右手左指/右指图像、SDK 原顺序/单位的六维力、最新接收年龄、主帧数和最近主帧匹配的触觉样本；每指独立显示本段缺失帧数及是否曾缺失，不将一指故障算到另一指。
-- 绿色 `TACTILE OK` 表示当前缓存新鲜；超过 `tactile.max_age_s`（默认 100 ms）、无样本或读设备出错显示红色 `MISSING / STALE`。缺失时保留最后图像，仅供辨认，不表示数据仍然有效。
+- 左右并排显示右手左指/右指；每指包含 **Rectify原图＋Depth深度伪彩图**、六维力（前三力N，后三力矩保留SDK单位）、最新接收年龄、主帧数和最近主帧匹配的触觉样本。每指独立显示缺失帧数及是否曾缺失，不将一指故障算到另一指。
+- 深度单位mm，显示固定色标、色条及实际min/max，不逐帧自动归一化。默认 `tactile.depth_range_mm: [0.0, 0.3]`，可改成固定较小范围以看细节；范围外像素仅显示截断，**保存值不截断、不量化、不归一化**。无接触时数值很小、画面接近纯色不代表未采集。调整配置后重启采集器生效。
+- 绿色 `TACTILE OK` 表示当前完整样本年龄≤100ms；超过100ms仅黄色 `DELAYED (sample retained)`，仍显示和录制最近完成样本，不写空。无样本、SDK错误或连续 `stream_timeout_s`（默认1秒）没有新完整样本才红色 `MISSING / STREAM STOPPED`。断流按编码完成时刻available判断；received年龄仍完整保留。曾缺失历史用文字/计数保留，恢复后不再永久标红。
 - 录制期间曾缺失会显示 `Episode missing: YES - B saves / stick discards`，终端同时打印错误；恢复后保留本段曾缺失提示，但不作废、不停止主帧记录。新段清除提示。
 - 窗口获得焦点时，**SPACE** 开始/停止并保存，**ESC** 或窗口关闭按钮请求退出整个采集器并按原流程尝试保存，随后统一释放设备和窗口。终端 SPACE/ESC、手柄 B 保存、右摇杆按下丢弃保持不变；触觉缺失不决定是否保存。
 
@@ -30,6 +31,7 @@ python -m pip check
 tactile:
   enabled: true
   preview: false
+  depth_range_mm: [0.0, 0.3]
   devices_file: data_collection/tactile.local.yaml
   fps: 30.0
   max_age_s: 0.1
@@ -56,9 +58,12 @@ tactile:
 - 限制在原夹爪命令出口实现，不增加第二个 `/gripper/right/command` 发布者；取消已有闭合目标并下发首次检测时的实际关节位置作为固定保持目标。后续循环不重算漂移目标，测量下降不会自动恢复闭合；主动松开扳机/张开才解除超力锁存。
 - 如果旧目标的应答晚于新的张开请求，右侧回调取消该过时目标，不让它覆盖张开意图。反馈topic没有订阅者时终端明确提示“保护未生效”，须先加载新版夹爪节点；该告警本身不代表机器人已停止。
 - 采集进程运行即启用，等待B/保存期间也生效，不只在录制时启用，以免停止录制时突然继续夹紧。左夹爪、原渐进闭合速度、B保存/右摇杆丢弃、HDF5格式不变。
-- 反馈启用期间任一配置触觉缺失、消息超时250ms时暂缓闭合，仍允许张开；传感器恢复后未超力可继续。没有新鲜关节位置时取消活动目标且不发进一步闭合目标，不拿上次命令冒充实际位置。**缺失仍不自动拒存**。
+- 限力反馈使用独立的力缓存：同一SDK读取返回、校验及时间戳推进后，先更新六维力/接收时间，再编码图像和深度；不新增设备读取入口、不等待当前帧编码。力新鲜度仍为100ms，重复时间戳不刷新年龄。录制/HDF5仍匹配编码完成的完整样本，因此窗口或episode可能显示图像样本缺失，而独立力反馈仍新鲜，两者不矛盾。
+- 任一指力缓存缺失或反馈消息超时250ms时立即暂缓闭合，仍允许张开；恢复需两指ready连续至少200ms（夹爪节点参数 `guard_recovery_s=0.2`），中间坏帧/消息超时重新计时，避免一帧好数据就重启闭合。恢复等待期间超过5N也立即锁存；仅力下降不能复位，松扳机张开才复位，已全开时松扳机也能复位。没有新鲜关节位置时取消活动目标且不发进一步闭合目标。**缺失仍不自动拒存**。
 - 退出采集器尝试停用反馈；若已超力锁存则仍须主动张开。非正常退出/停用消息丢失时订阅端按超时限制闭合，重启采集器恢复消息或正常重启夹爪节点才能恢复正常会话。默认未启用/未收到反馈时原行为完全不变。
-- 诊断：原 `tactile_logs/*.jsonl` 保存逐次反馈，夹爪端 `/tmp/openarm_force_guard_<PID>.jsonl` 保存输入、状态转换和动作接受/取消返回码。真实位置控制器＋假硬件测试通过；**尚未验证真机接触的5N限力**。这是软件停闭合，不是硬件力矩保护，采样/通信/制动延迟会有过冲，不能保证接触峰值不超过5N。
+- 诊断：原 `tactile_logs/*.jsonl` 保存逐次反馈及逐指 `force_age_s`，夹爪端 `/tmp/openarm_force_guard_<PID>.jsonl` 保存输入、closing_ready/healthy_since、状态转换和动作接受/取消返回码。真实位置控制器＋假硬件测试通过；**尚未验证真机接触的5N限力**。这是软件停闭合，不是硬件力矩保护，采样/通信/制动延迟会有过冲，不能保证接触峰值不超过5N。
+
+升级力缓存/恢复防抖后，须正常重启采集器与遥操作夹爪节点，两端都加载新代码。此修改消除当前帧等待编码的延迟，但同一reader仍串行编码后再读下一次SDK；若整轮读取持续超过100ms，保护仍会保持，不能靠本修改保证所有硬件负载下都无抖动。设计与验收见 `docs/xense_force_cache_plan.md`。
 
 夹爪闭合目标现由独立命令节点渐进下发：默认左右夹爪从全开到闭合约 1 秒（closing_speed_m_s=0.044），张开不减速；数采仍记录 `/gripper/*/issued` 的逐步下发位置。已有进程需正常退出后重新启动遥操作才能生效，不改变本采集器的时间轴、按键或数据字段。5N限力保持逻辑不变；加快闭合不代表能保证接触峰值不超过5N。
 
@@ -92,22 +97,24 @@ python data_collection/data_collection.py
 
 ### 并入原流程的右手双指触觉
 
-录制操作、三相机配对、关节/底盘/动作含义不变；只在每个原主帧为每指追加触觉校正图像（无损 PNG，BGR）与六维力 `ForceResultant`（SDK 原始值/顺序，不重排或换算）。逻辑名 `right_finger` 保留表示**右手右指**，新增 `right_left_finger` 表示**右手左指**，数采不保存深度、局部力场或伪彩图。不要同时运行独立 `tools/xense_monitor.py`，以免争用同一设备。
+录制操作、三相机配对、关节/底盘/动作含义不变；每个原主帧为每指追加触觉校正图像（无损PNG，BGR）、**原始浮点深度Depth（mm）**与六维力 `ForceResultant`（SDK原始值/顺序，不重排或换算）。逻辑名 `right_finger` 保留表示**右手右指**，`right_left_finger` 表示**右手左指**。同一次SDK调用获得三种输出，共用时间戳、sample_id、valid；不保存局部力场或显示伪彩图。不要同时运行独立 `tools/xense_monitor.py`，以免争用同一设备。
 
 本地 `tactile.local.yaml` 已配置两指，新机器从 `.example` 复制并填写各自真实 serial。不要互换指名/序列号；识别基于序列号，不依赖插拔后变化的 `/dev/videoN`。两组数据路径分别是 `observations/tactile/right_left_finger` 与 `observations/tactile/right_finger`，对应的 `meta/tactile/` 也按同名分组。
 
-- 后台持续读取触觉，PNG 编码不在主回调执行；每个传感器缓存约一秒的有限样本。仍由三相机配对触发主帧，使用原有回调入口的 `perf_counter()`。
+- 后台持续读取触觉，PNG及深度无损zlib编码不在主回调执行；每个传感器缓存约一秒的有限样本。仍由三相机配对触发主帧，使用原有回调入口的 `perf_counter()`。
 - 主帧取该时刻之前最新的、已完成编码的触觉样本。不等下一帧、不取未来数据；同一触觉样本可能被相邻主帧复用，`sample_id/is_new` 如实标记，不伪造新采样。
-- `max_age_s` 默认 0.1 秒，年龄是主帧时间减 SDK 返回时的本机 `perf_counter()`，包含编码/缓存等待；不是硬件曝光差。另存 SDK 两类时间戳供审计，不直接与主单调时钟相减。
-- 触觉未就绪、超过 100ms、时间戳停滞或读取异常，仅显示/打印告警，不阻止开始录制、不跳过主帧、不自动拒存。B/SPACE 保存，右摇杆按下丢弃；原主流程的动作/时序等质量校验仍生效。SDK 采集线程若因异常停止，需修复原因并重启采集器，主流程仍可记录缺失标记。
-- schema 1.4 新增逐主帧 `valid`：缺失帧为 false，PNG 长度为 0、六维力及时间字段为 NaN、sample_id=-1、is_new=false；全程触觉缺失也可保存，图像 decoded_shape=(0,0,0)。读取/训练时必须先检查 valid，不能对缺失行解码或将其视为真实零力。已有 schema 1.3 没有此字段且只允许完整触觉。
+- `max_age_s` 默认0.1秒，仅用于力保护和完整样本显示延迟，不再是录制拒绝门。每主帧取最近已完成样本，允许超过100ms或复用，但received/available/age/sample_id/is_new如实记录，禁止使用未来帧。另存SDK两类时间戳供审计，不直接与主单调时钟相减。
+- `stream_timeout_s: 1.0` 是录制端防止无限复用旧图的断流门：连续1秒无新完整样本、未就绪或SDK异常才记缺失，valid=false；超过100ms但数据仍在更新不记缺失。配置必须大于max_age_s。B/SPACE仍保存、右摇杆丢弃，原主流程质量校验仍生效；SDK致命异常需排查并重启采集器。独立限力缓存仍严格100ms，恢复200ms，不随录制端放宽。
+- schema1.5/pipeline1.6新增depth，保留1.4的逐主帧valid：缺失帧false，PNG长度0、深度/六维力/时间字段NaN、sample_id=-1、is_new=false。整段该指缺失且无法知道尺寸时，图像decoded_shape=(0,0,0)、depth形状(N,0,0)、all_missing=true；不能把空尺寸当采到了深度。读取/训练时必须先检查valid。旧episode（如episode_119）没有depth，不修改、不伪造补写。schema1.3没有valid且只允许完整触觉。
 - 右摇杆丢弃、B/SPACE 开始/停止和 ESC 退出沿用原流程；ESC 正常释放触觉设备。此处不是独立监测脚本，不增加 q 快捷键。
 - 诊断位于输出目录 `tactile_logs/*.jsonl`：SDK 调用输出、读/编码耗时、时间戳、像素摘要、逐主帧匹配及缺失告警。图像和数值仍在主 episode HDF5，不另建触觉 episode。
 - 如确需恢复纯原始数采，配置 `tactile.enabled: false`；旧配置未包含 tactile 时也不启用，无需导入 SDK。启用后缺失显式记录，不静默伪造数据。
 
-当前已启用右手两个传感器；每个设备独立采集、缓存、匹配与标记缺失，一个故障不丢弃其他设备的有效帧，也不跳过主帧。双指只是同一 schema 1.4 下新增设备组，不重命名旧组或创建独立 episode。窗口约10Hz，采集目标仍为每指30Hz；不是两指硬件曝光级同步。
+当前已启用右手两个传感器；每个设备独立采集、缓存、匹配与标记缺失，一个故障不丢弃其他设备的有效帧，也不跳过主帧。schema1.5只追加depth，不重命名旧组或创建独立episode。窗口约10Hz，采集上限仍为每指30Hz；不是两指硬件曝光级同步，额外深度编码可能降低实际采样频率，sample_id/is_new如实标记复用。
 
 图像按当前样本约 220KB/帧，30Hz 约 0.4GB/分钟/指，仅为估算；编码后的整段仍随原 EpisodeBuffer 存内存，保存时打包还有临时内存开销，长 episode 请留足空间。没有为这次接入重组原数采的存储架构。
+
+深度以SDK原浮点dtype无损压缩缓存，落盘为gzip+shuffle数值数组，逐帧写入，不把整段深度先堆叠成大数组。当前设备700×400 float32未压缩约1.12MB/帧/指，压缩率依接触和噪声而变；仍会增加内存/磁盘及保存耗时，请控制episode长度。设计与验收见 `docs/xense_depth_plan.md`。
 
 ### 采集 SOP（含回 hands_up / 回 home）
 
@@ -135,7 +142,7 @@ python data_collection/replay.py
 ```
 
 - 启动后终端会列出 `datasets/episode_*.hdf5`，输入列表序号或 episode 编号选择；直接 Enter 用最新
-- **schema ≥1.1（当前 1.4）**：`actions` 是实际下发命令，回放直接照发、不做任何平移；新增触觉 observation 不改变回放动作
+- **schema ≥1.1（当前 1.5）**：`actions` 是实际下发命令，回放直接照发、不做任何平移；新增触觉 observation 不改变回放动作
 - **schema 1.0（旧数据）**：`actions` 实为实测 `qpos`，回放只能做 hands_up 锚定近似——实测摆幅被压缩约 0.83、末端落点偏差约 10 cm。只用于临时复现，不要用于验收
 - 播放前停在该 episode 的第一帧命令处。按下空格时手臂仍在该姿态；播完或退出再回到 hands_up
 - **SPACE**：开始 / 暂停回放  
@@ -144,6 +151,8 @@ python data_collection/replay.py
 - 跳过选择：`--latest` 或 `--replay-hdf5-path datasets/episode_0.hdf5`
 
 ## HDF5 字段
+
+pipeline1.7保持schema1.5字段，新增meta/tactile各指的stream_timeout_s属性；valid表示按录制匹配规则可用，不承诺100ms同步。训练时如需更严格时差，可按age筛选。此调整需重启采集器，不自动更新正在运行的窗口；无需为此重启夹爪节点。
 
 下表以原右指 `right_finger` 为例；新增左指在相同层级的 `right_left_finger` 有完全相同字段。必须逐指检查 valid，不能用“有任意一指有效”代替全部设备的有效性判定。
 
@@ -158,12 +167,13 @@ python data_collection/replay.py
 | `data/demo_0/observations/images/{head,left_wrist,right_wrist}` | JPEG 图像 |
 | `data/demo_0/observations/tactile/right_finger/image` | (N,Lmax) PNG 字节，按帧 padding；属性 encoding=png、color_order=BGR、decoded_shape |
 | `data/demo_0/observations/tactile/right_finger/image_lengths` | (N,) 每帧 PNG 有效字节长度 |
+| `data/demo_0/observations/tactile/right_finger/depth` | (N,H,W) SDK原浮点深度，当前float32；units=mm，gzip+shuffle无损；缺失帧NaN，整段缺失为(N,0,0)且all_missing=true |
 | `data/demo_0/observations/tactile/right_finger/valid` | (N,) 触觉有效位，false 表示缺失且不影响主流程保存 |
 | `data/demo_0/observations/tactile/right_finger/force_resultant` | (N,6) SDK 原始六维力与分量顺序，缺失行 NaN |
 | `meta/tactile/right_finger/{received,available}` | (N,) SDK 返回/编码完成的本机 perf_counter 时刻 |
 | `meta/tactile/right_finger/{sdk_timestamp,capture_timestamp}` | (N,) SDK 原始 TimeStamp/CaptureTimeStamp，不与主时钟直接相减 |
 | `meta/tactile/right_finger/{age,sample_id,is_new}` | (N,) 触觉年龄、采集样本编号、相对前主帧是否新样本；首帧 is_new=True |
-| `meta/tactile/right_finger` 属性 | serial、sdk_version、match_policy、max_age_s |
+| `meta/tactile/right_finger` 属性 | serial、sdk_version、match_policy、max_age_s、stream_timeout_s |
 | `data/demo_0/actions` | **实际下发命令**：臂关节(rad) + 夹爪(m，来自 `/gripper/*/issued`)，列序同 `meta/joint_names`；含回 hands_up / 回 home 段 |
 | `data/demo_0/actions_eef` | `FK(actions)` 得到的命令侧末端位姿（14），与 `observations/eef` 同帧同约定，可直接相减得到跟踪 gap |
 | `data/demo_0/actions_eef_intent` | IK **目标**的 TCP 位姿（14，world、xyzw）；只在握把跟踪期间有效，无效帧写 `NaN` |

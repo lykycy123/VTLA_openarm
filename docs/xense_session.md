@@ -1,5 +1,26 @@
 # 千觉监测工作交接
 
+## 当前调整：触觉录制沿用主流程（2026-10-19）
+
+- 用户授权录制不再套力保护100ms门。select/append/落盘审计统一为最近available≤主帧，年龄可超100ms并复用，保留age/sample_id/is_new；连续1秒无新完整样本或SDK错误才缺失，stream_timeout_s=1.0。窗口100ms以上黄字DELAYED(sample retained)，真正断流/无样本/错误红字MISSING。力缓存100ms/200ms恢复/5N及夹爪节点不改。
+- pipeline1.7/schema1.5，新增stream_timeout_s元数据；旧episode不修改。新规则无需重启遥操作，只需正常重启采集器，现场未自动重启/未发送运动。
+- 已验：250ms旧完整样本允许select，独立力仍拒绝，>1秒无新available和SDK错误均拒绝；实际B处理保存健康/混合/全缺失episode、右摇杆无文件，独立进程重开逐帧图像/深度/力及主时间轴通过。测试有效样本received/available人为减200ms证明不是仅改窗口。产物datasets/.recording_policy_acceptance（非真实示教）；150ms黄字和停流红字渲染断言通过，截图delayed_preview.png。当前用户正在遥操，未争用SDK/打开第二窗口。
+- 环境阻塞事实：/根分区100%满导致普通sandbox无法启动，诊断/编辑经批准提权；/home仍有空间，测试产物仅写datasets/.recording_policy_acceptance，未删任何文件。
+
+## 当前修复：夹持后抽搐（2026-10-19）
+
+- 用户退出程序后授权最小方案①。根因从实际615324夹爪日志和144128触觉日志确认：完整编码样本跨100ms导致反复ready=0/恢复，不是5N降回阈值解除锁定。
+- 已改：每指合法SDK新帧先复制ForceSample(六维力/received)，再编码图像深度；反馈用select_force_optional，保持100ms门，重复帧不刷新。主帧/窗口/HDF5仍使用完整样本。接收端guard_recovery_s=.2，坏帧/消息超时重置稳定计时，恢复期超5N仍立即锁存，松扳机允许张开。先失败测试发现已全开时松扳机不能清锁，补全开命令判定。1秒闭合、左手、退出和B/摇杆不改。
+- 验收返回0：编码阻塞力先可用/过期拒绝；实际ROS控制器＋假硬件好坏交替保持/200ms恢复/等待期超力锁存/张开复位，产物 `/tmp/force_guard_controller_1igfbrpz`。真实双指深度＋窗口约900次各指采样，`/tmp/force_guard_live_xmuy3z5r`稳定阶段1403反馈无力缺失，逐指力年龄P95约52ms，最大82/84ms；完整样本24次缺失事件不再等同力缺失。两指SDK释放完成，无真机运动。保存/丢弃及独立重开、延迟目标/超时恢复/语法/diff通过。完整说明 `docs/xense_force_cache_plan.md`。
+- 下一步：用户正常重启遥操作与采集器，两端加载新代码。现场夹持平稳性未测试，不宣称所有抖动根治；reader仍串行编码/读取，若极端负载持续超过100ms需继续调查，不能先放宽安全阈值。未自动重启现场，不修改用户设备或运动真机器人。
+
+## 当前新增：双指深度采集与实时窗口（2026-10-19）
+
+- 用户要求原图＋六维力之外新增深度保存和数采实时显示。已实现同次SDK读取Depth/Rectify/ForceResultant＋原时间戳；sample深度原dtype无损zlib缓存，schema1.5/pipeline1.6每指新增depth[N,H,W]（mm，gzip+shuffle、逐帧写入）。缺失NaN、valid=false；整段该指全缺失无尺寸依据时(N,0,0)/all_missing=true。保持B保存/右摇杆丢弃/ESC与5N逻辑，不改旧episode119。
+- 窗口逐指原图＋深度并排，默认depth_range_mm=[0,0.3]，固定色标/色条和min/max；设置只影响显示，负值及范围外原始深度照存。主帧匹配与sample_id/is_new不变。内存/磁盘增加，真实持续采样约19Hz（30Hz为上限），额外编码耗时不能冒称30Hz已达成。
+- 验收PASS且返回0：真实双指＋窗口＋隔离ROS主流，产物 `/tmp/xense_dual_fault_qpnobvl7`，101主帧右指101有效、左指故意停止后35有效/66缺失；独立重开逐有效帧深度hash一致/缺失NaN，B保存、右摇杆不落盘、ESC/释放和重开设备均通过。约47秒持续双指采样901/906次、反馈ready1385帧，产物 `/tmp/force_guard_live_e371gwy9`。固定色标逐像素检查、健康/混合/全缺失保存回归、超时恢复、力计算/配置与语法/diff均通过。详细证据见 `docs/xense_depth_plan.md`。
+- 下一步：正常重启采集器生效，沿用菜单13/原命令。不自动重启现场遥操作、不驱动真机器人；旧HDF5不含深度，需新采episode才能查看数值。新增depth可被旧浏览器忽略，本次未扩展离线浏览器的深度显示。
+
 ## 当前调整：闭合2秒改1秒（2026-10-19）
 
 - 用户要求全行程闭合由约2秒改为约1秒；仅将gripper_cmd_node默认closing_speed_m_s从0.022改为0.044，左右均生效。张开、5N锁存/保持位置、采集/退出流程不改。

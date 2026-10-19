@@ -4,6 +4,8 @@
 
 ## 输入 / 输出话题
 
+限力缺失恢复需ready持续至少200ms（`guard_recovery_s=0.2`），坏帧或超过 `guard_timeout_s` 的消息间隔重置计时；期间超5N仍立即锁存，松扳机张开不等待恢复，已全开时也可清锁定。反馈端先更新独立力缓存再编码图像/深度，录制完整样本匹配不变。接收端与采集器均需重启加载修改，不自动重启现场进程。
+
 独立 `gripper_cmd_node` 新增可选 `/gripper/right/tactile_guard`（Float64MultiArray，`[enabled, ready, max_force_N, limit_N]`）输入，仅限制右侧闭合。无此输入默认行为不变。启用后超力锁存，取消原目标并锁定当时实测开口，不自动张开；操作者张开才复位。输入/关节状态过期时不继续闭合，张开不受限。阈值反馈由原数采进程产生，不产生第二个夹爪命令源；接收端参数 `right_guard_topic`、`joint_states_topic`、`right_gripper_joint`、`guard_timeout_s`（默认0.25秒）可配置，不硬编码主机地址。用户确认N单位后，本机已配置启用5N阈值，需重启夹爪节点与采集器加载，真实带载尚未验收。原关闭速率、左侧及 issued 语义不变；完整启用/限制说明见根目录 `data_collection/README.md`。
 
 | 方向 | 话题 | 类型 | 说明 |

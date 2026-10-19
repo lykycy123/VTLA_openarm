@@ -46,21 +46,24 @@ class TactilePreview:
             had_missing = failure is not None
             sample, error = reader.snapshot()
             age = now - sample.received if sample is not None else None
-            missing = error is not None or sample is None or age > reader.settings['max_age_s']
-            color = (40, 40, 240) if missing or had_missing else (40, 210, 40)
-            panel = np.zeros((970, 640, 3), dtype=np.uint8)
+            stopped = sample is not None and now-sample.available > reader.settings.get('stream_timeout_s', 1.0)
+            missing = error is not None or sample is None or stopped
+            delayed = not missing and age > reader.settings['max_age_s']
+            color = (40, 40, 240) if missing else (40, 190, 240) if delayed or had_missing else (40, 210, 40)
+            panel = np.zeros((1040, 800, 3), dtype=np.uint8)
+            depth_low, depth_high = reader.settings['depth_range_mm']
             label = {'right_left_finger': 'Right hand / LEFT finger', 'right_finger': 'Right hand / RIGHT finger'}.get(name, name)
             lines = [f'{status} | main frames: {frames}', f'{label} | {reader.serial}',
-                     'MISSING / STALE' if missing else 'TACTILE OK',
-                     'Age: --' if age is None else f'Latest receive age: {age*1000:.1f} ms / {reader.settings["max_age_s"]*1000:g} ms']
+                     'MISSING / STREAM STOPPED' if missing else 'DELAYED (sample retained)' if delayed else 'TACTILE OK',
+                     'Age: --' if age is None else f'Sample age: {age*1000:.1f} ms | stream timeout: {reader.settings.get("stream_timeout_s", 1.0):g}s']
             match = matches.get(name)
             lines.append('Last main match: --' if match is None else
                          f'Last main match: #{match.sample_id} age={(last_main-match.received)*1000:.1f} ms')
             if sample is None:
-                lines.extend(['ForceResultant [SDK order/units]: --', 'Waiting for first sample'])
+                lines.extend(['F [N] | T [SDK-native]: --', 'Waiting for first sample'])
             else:
                 force = sample.force_resultant
-                lines.extend(['ForceResultant [SDK order/units]:',
+                lines.extend(['F [N] | T [SDK-native]:',
                               '  '.join(f'{value:.5g}' for value in force[:3]) + ' | ' +
                               '  '.join(f'{value:.5g}' for value in force[3:])])
                 cached = self._decoded.get(name)
@@ -68,9 +71,21 @@ class TactilePreview:
                     image = cv2.imdecode(np.frombuffer(sample.image, dtype=np.uint8), cv2.IMREAD_COLOR)
                     if image is None:
                         raise RuntimeError(f'{name}: cannot decode tactile preview PNG')
-                    cached = (sample.sample_id, cv2.resize(image, (400, 700)))
+                    depth = sample.decode_depth()
+                    depth_u8 = (np.clip((depth-depth_low)/(depth_high-depth_low), 0, 1)*255).astype(np.uint8)
+                    heatmap = cv2.applyColorMap(depth_u8, cv2.COLORMAP_TURBO)
+                    cached = (sample.sample_id, cv2.resize(image, (400, 700)),
+                              cv2.resize(heatmap, (400, 700)), float(depth.min()), float(depth.max()))
                     self._decoded[name] = cached
-                panel[260:960, 120:520] = cached[1]
+                panel[280:980, :400] = cached[1]
+                panel[280:980, 400:800] = cached[2]
+                cv2.putText(panel, f'Depth min/max: {cached[3]:.5g} / {cached[4]:.5g} mm',
+                            (10, 1004), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (230, 230, 230), 1, cv2.LINE_AA)
+            cv2.putText(panel, 'Rectify', (10, 274), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (230, 230, 230), 1)
+            cv2.putText(panel, f'Depth [mm] fixed {depth_low:g} .. {depth_high:g}', (410, 274),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.48, (230, 230, 230), 1)
+            gradient = np.tile(np.linspace(0, 255, 360, dtype=np.uint8), (12, 1))
+            panel[1016:1028, 420:780] = cv2.applyColorMap(gradient, cv2.COLORMAP_TURBO)
             lines.extend(['SPACE: start/save | ESC / close window: exit',
                           f'Missing frames: {missing_counts.get(name, 0)} | seen: {"YES" if had_missing else "NO"} | B saves / stick discards',
                           outcome or ''])
@@ -84,7 +99,7 @@ class TactilePreview:
             panels.append(panel)
         if not self._created:
             cv2.namedWindow(self.title, cv2.WINDOW_NORMAL)
-            cv2.resizeWindow(self.title, 560*len(panels), 850)
+            cv2.resizeWindow(self.title, 800*len(panels), 1040)
             self._created = True
         cv2.imshow(self.title, np.hstack(panels))
         key = cv2.waitKey(1) & 0xFF

@@ -16,6 +16,8 @@
 
 ## 最小数据流
 
+2026-10-19修订：用于限力的输入改为SDK返回后先更新的独立力缓存（received年龄仍≤100ms），不等待PNG/Depth编码；原完整样本缓存继续供主帧保存/窗口。订阅端新增200ms连续ready恢复门，超力锁存在恢复期也即时触发。详见 `docs/xense_force_cache_plan.md`。
+
 现有触觉缓存 → 采集器30Hz timer → Float64MultiArray `/gripper/right/tactile_guard`，4项固定协议 `[enabled, ready, max_force_N, limit_N]`，无效力以ready=0和0占位，不发送NaN。仅启用配置时发布；退出发enabled=0，订阅端超时250ms禁止闭合。当前用户已确认N并启用；更换未确认单位的设备时须关闭并重新确认，不将SDK原值冒称N。
 
 gripper_cmd_node订阅反馈和原/joint_states，仅右侧插入限制；每次保持目标在第一次决定时缓存，后续幂等重发同值，不随着关节位置循环漂移。动作返回接受/拒绝与状态转换写JSON日志；采集侧JSONL保留反馈数值/原因。
