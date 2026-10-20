@@ -97,7 +97,7 @@ python data_collection/data_collection.py
 
 ### 并入原流程的右手双指触觉
 
-录制操作、三相机配对、关节/底盘/动作含义不变；每个原主帧为每指追加触觉校正图像（无损PNG，BGR）、**原始浮点深度Depth（mm）**与六维力 `ForceResultant`（SDK原始值/顺序，不重排或换算）。逻辑名 `right_finger` 保留表示**右手右指**，`right_left_finger` 表示**右手左指**。同一次SDK调用获得三种输出，共用时间戳、sample_id、valid；不保存局部力场或显示伪彩图。不要同时运行独立 `tools/xense_monitor.py`，以免争用同一设备。
+录制操作、三相机配对、关节/底盘/动作含义不变；每个原主帧为每指保存触觉校正图像（无损PNG，BGR）与六维力 `ForceResultant`（SDK原始值/顺序，不重排或换算）。schema1.6/pipeline1.8起不保存深度图，深度仅用于实时窗口；旧文件不修改。逻辑名 `right_finger` 表示**右手右指**，`right_left_finger` 表示**右手左指**。图像与力共用时间戳、sample_id、valid。不保存局部力场或显示伪彩图。不要同时运行独立 `tools/xense_monitor.py`，以免争用同一设备。
 
 本地 `tactile.local.yaml` 已配置两指，新机器从 `.example` 复制并填写各自真实 serial。不要互换指名/序列号；识别基于序列号，不依赖插拔后变化的 `/dev/videoN`。两组数据路径分别是 `observations/tactile/right_left_finger` 与 `observations/tactile/right_finger`，对应的 `meta/tactile/` 也按同名分组。
 
@@ -105,16 +105,16 @@ python data_collection/data_collection.py
 - 主帧取该时刻之前最新的、已完成编码的触觉样本。不等下一帧、不取未来数据；同一触觉样本可能被相邻主帧复用，`sample_id/is_new` 如实标记，不伪造新采样。
 - `max_age_s` 默认0.1秒，仅用于力保护和完整样本显示延迟，不再是录制拒绝门。每主帧取最近已完成样本，允许超过100ms或复用，但received/available/age/sample_id/is_new如实记录，禁止使用未来帧。另存SDK两类时间戳供审计，不直接与主单调时钟相减。
 - `stream_timeout_s: 1.0` 是录制端防止无限复用旧图的断流门：连续1秒无新完整样本、未就绪或SDK异常才记缺失，valid=false；超过100ms但数据仍在更新不记缺失。配置必须大于max_age_s。B/SPACE仍保存、右摇杆丢弃，原主流程质量校验仍生效；SDK致命异常需排查并重启采集器。独立限力缓存仍严格100ms，恢复200ms，不随录制端放宽。
-- schema1.5/pipeline1.6新增depth，保留1.4的逐主帧valid：缺失帧false，PNG长度0、深度/六维力/时间字段NaN、sample_id=-1、is_new=false。整段该指缺失且无法知道尺寸时，图像decoded_shape=(0,0,0)、depth形状(N,0,0)、all_missing=true；不能把空尺寸当采到了深度。读取/训练时必须先检查valid。旧episode（如episode_119）没有depth，不修改、不伪造补写。schema1.3没有valid且只允许完整触觉。
+- 当前schema1.6保留逐主帧valid：缺失帧false、PNG长度0、六维力/时间字段NaN、sample_id=-1、is_new=false。整段该指缺失时图像decoded_shape=(0,0,0)。读取/训练必须先检查valid；旧episode不修改。历史schema1.5含depth，当前不再输出；schema1.3没有valid且只允许完整触觉。
 - 右摇杆丢弃、B/SPACE 开始/停止和 ESC 退出沿用原流程；ESC 正常释放触觉设备。此处不是独立监测脚本，不增加 q 快捷键。
 - 诊断位于输出目录 `tactile_logs/*.jsonl`：SDK 调用输出、读/编码耗时、时间戳、像素摘要、逐主帧匹配及缺失告警。图像和数值仍在主 episode HDF5，不另建触觉 episode。
 - 如确需恢复纯原始数采，配置 `tactile.enabled: false`；旧配置未包含 tactile 时也不启用，无需导入 SDK。启用后缺失显式记录，不静默伪造数据。
 
-当前已启用右手两个传感器；每个设备独立采集、缓存、匹配与标记缺失，一个故障不丢弃其他设备的有效帧，也不跳过主帧。schema1.5只追加depth，不重命名旧组或创建独立episode。窗口约10Hz，采集上限仍为每指30Hz；不是两指硬件曝光级同步，额外深度编码可能降低实际采样频率，sample_id/is_new如实标记复用。
+当前已启用右手两个传感器；每个设备独立采集、缓存、匹配与标记缺失，一个故障不丢弃其他设备的有效帧，也不跳过主帧。schema1.6移除depth，不重命名其他组或创建独立episode。窗口约10Hz，采集上限仍为每指30Hz；不是两指硬件曝光级同步，实时深度编码可能降低实际采样频率，sample_id/is_new如实标记复用。
 
 图像按当前样本约 220KB/帧，30Hz 约 0.4GB/分钟/指，仅为估算；编码后的整段仍随原 EpisodeBuffer 存内存，保存时打包还有临时内存开销，长 episode 请留足空间。没有为这次接入重组原数采的存储架构。
 
-深度以SDK原浮点dtype无损压缩缓存，落盘为gzip+shuffle数值数组，逐帧写入，不把整段深度先堆叠成大数组。当前设备700×400 float32未压缩约1.12MB/帧/指，压缩率依接触和噪声而变；仍会增加内存/磁盘及保存耗时，请控制episode长度。设计与验收见 `docs/xense_depth_plan.md`。
+深度仍以SDK原浮点dtype无损压缩缓存供实时显示，但保存时不解码、不写入HDF5；图像编码/深度实时缓存开销仍存在。历史深度实现见 `docs/xense_depth_plan.md`，其中落盘设计已由本次要求取代。正常重启采集器后生效，例如 `python data_collection/data_collection.py --config data_collection/config.yaml --datasets-dir datasets`。
 
 ### 采集 SOP（含回 hands_up / 回 home）
 
@@ -142,7 +142,7 @@ python data_collection/replay.py
 ```
 
 - 启动后终端会列出 `datasets/episode_*.hdf5`，输入列表序号或 episode 编号选择；直接 Enter 用最新
-- **schema ≥1.1（当前 1.5）**：`actions` 是实际下发命令，回放直接照发、不做任何平移；新增触觉 observation 不改变回放动作
+- **schema ≥1.1（当前 1.6）**：`actions` 是实际下发命令，回放直接照发、不做任何平移；新增触觉 observation 不改变回放动作
 - **schema 1.0（旧数据）**：`actions` 实为实测 `qpos`，回放只能做 hands_up 锚定近似——实测摆幅被压缩约 0.83、末端落点偏差约 10 cm。只用于临时复现，不要用于验收
 - 播放前停在该 episode 的第一帧命令处。按下空格时手臂仍在该姿态；播完或退出再回到 hands_up
 - **SPACE**：开始 / 暂停回放  
@@ -152,7 +152,7 @@ python data_collection/replay.py
 
 ## HDF5 字段
 
-pipeline1.7保持schema1.5字段，新增meta/tactile各指的stream_timeout_s属性；valid表示按录制匹配规则可用，不承诺100ms同步。训练时如需更严格时差，可按age筛选。此调整需重启采集器，不自动更新正在运行的窗口；无需为此重启夹爪节点。
+当前pipeline1.8/schema1.6不再保存depth，保留meta/tactile各指的stream_timeout_s属性；valid表示按录制匹配规则可用，不承诺100ms同步。训练时如需更严格时差，可按age筛选。需重启采集器加载修改，无需为此重启夹爪节点。
 
 下表以原右指 `right_finger` 为例；新增左指在相同层级的 `right_left_finger` 有完全相同字段。必须逐指检查 valid，不能用“有任意一指有效”代替全部设备的有效性判定。
 
@@ -167,7 +167,7 @@ pipeline1.7保持schema1.5字段，新增meta/tactile各指的stream_timeout_s�
 | `data/demo_0/observations/images/{head,left_wrist,right_wrist}` | JPEG 图像 |
 | `data/demo_0/observations/tactile/right_finger/image` | (N,Lmax) PNG 字节，按帧 padding；属性 encoding=png、color_order=BGR、decoded_shape |
 | `data/demo_0/observations/tactile/right_finger/image_lengths` | (N,) 每帧 PNG 有效字节长度 |
-| `data/demo_0/observations/tactile/right_finger/depth` | (N,H,W) SDK原浮点深度，当前float32；units=mm，gzip+shuffle无损；缺失帧NaN，整段缺失为(N,0,0)且all_missing=true |
+| `data/demo_0/observations/tactile/right_finger/depth` | 仅历史schema1.5文件存在；当前schema1.6不生成此字段，两指均不保存深度 |
 | `data/demo_0/observations/tactile/right_finger/valid` | (N,) 触觉有效位，false 表示缺失且不影响主流程保存 |
 | `data/demo_0/observations/tactile/right_finger/force_resultant` | (N,6) SDK 原始六维力与分量顺序，缺失行 NaN |
 | `meta/tactile/right_finger/{received,available}` | (N,) SDK 返回/编码完成的本机 perf_counter 时刻 |
@@ -184,7 +184,7 @@ pipeline1.7保持schema1.5字段，新增meta/tactile各指的stream_timeout_s�
 | `meta/action_sources` | 各命令通道的话题与单位 |
 | `meta/wall_clock_start` | 该 episode 的墙钟起点 |
 | `meta/joint_names` | 16 关节列序 |
-| `meta/pipeline_version` | 采集链路版本（当前 `1.5`；HDF5 schema 为 `1.4`） |
+| `meta/pipeline_version` | 采集链路版本（当前 `1.8`；HDF5 schema 为 `1.6`） |
 | `meta/code_version` | 采集时的 git short hash（工作区有改动带 `-dirty`） |
 
 语义要点：`actions` 是"我们要求硬件做什么"，`observations/*` 是"硬件实际做到了什么"，两者之差就是控制器的跟踪误差（实测 park 姿态附近 joint4 约 0.31 rad、末端约 20 cm）。`actions_eef` 与 `observations/eef` 相减即可读出它。

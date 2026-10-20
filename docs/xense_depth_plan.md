@@ -33,3 +33,6 @@
 - `/tmp/check_depth_preview_fixed.py` 返回0：逐指原图不变、0..0.3mm固定色标逐像素一致，替换一指深度不改变另一指色标，不做逐帧自动拉伸。`/tmp/depth_preview_fixed.png`。
 - 退出后真实双指重开/读取/释放均成功，`/tmp/xense_depth_reopen.jsonl`。长测最终返回0，`/tmp/force_guard_live_e371gwy9`，约47秒左右各901/906采样、订阅者1385帧ready；逐指无致命error且有released。实际采样约19Hz，编码深度中位约930KiB/帧/指，30Hz为上限而非达成频率。测试退出初次因测试脚本关闭节点后继续spin触发closed journal，修正测试为移出executor后close，生产退出流程未改。
 - 5N纯力/逐指max与配置检查、220ms延迟及冻结时间戳恢复、无效色标配置拒绝、py_compile和git diff --check均通过。没有通过关闭保护或增大100ms新鲜度来掩盖负载。
+# 2026-10-20 当前策略更新
+
+用户要求数采不再保存深度图。schema1.6/pipeline1.8已移除depth写入和保存前深度校验；深度缓存仅用于实时窗口。本文此前的深度落盘设计属于历史，不作为当前输出约定；当前字段见data_collection/README.md。
